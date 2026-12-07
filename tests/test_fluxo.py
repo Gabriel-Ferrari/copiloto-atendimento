@@ -1,0 +1,93 @@
+"""O fluxo inteiro do grafo: triagem, especialista, aprovação de ação sensível, revisão e memória."""
+
+from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.types import Command
+
+from copiloto.memoria.registro import RegistroDeAcoes
+
+from .conftest import chamada
+
+
+def config(thread: str) -> dict:
+    return {"configurable": {"thread_id": thread}}
+
+
+async def test_pix_com_golpe_pede_aprovacao_e_registra_a_devolucao(montar, store, ana):
+    grafo = montar(
+        [
+            chamada("solicitar_devolucao_med", transacao_id="p-2001", motivo="golpe da falsa central"),
+            AIMessage("Ana, abri o pedido de devolução do Pix de R$ 1.500,00."),
+        ]
+    )
+    entrada = {"messages": [HumanMessage("Fiz um pix de 1500 para um desconhecido, quero de volta")]}
+
+    await grafo.ainvoke(entrada, config("t1"), context=ana)
+    (pausa,) = (await grafo.aget_state(config("t1"))).interrupts
+    assert pausa.value["action_requests"][0]["name"] == "solicitar_devolucao_med"
+    assert RegistroDeAcoes(store).buscar("c-001", "med", "p-2001") is None  # nada roda antes da aprovação
+
+    await grafo.ainvoke(Command(resume={"decisions": [{"type": "approve"}]}), config("t1"), context=ana)
+    (pausa,) = (await grafo.aget_state(config("t1"))).interrupts
+    assert pausa.value["tipo"] == "revisao"
+    assert pausa.value["sugestao"].startswith("Ana, abri o pedido")
+    assert RegistroDeAcoes(store).buscar("c-001", "med", "p-2001")["protocolo"].startswith("MED-")
+
+    final = await grafo.ainvoke(Command(resume={"acao": "aprovar"}), config("t1"), context=ana)
+    assert final["messages"][-1].text == "Ana, abri o pedido de devolução do Pix de R$ 1.500,00."
+
+
+async def test_acao_recusada_nao_roda(montar, store, ana):
+    grafo = montar(
+        [
+            chamada("bloquear_cartao", final_cartao="4821", motivo="perdi"),
+            AIMessage("Ana, não bloqueamos o cartão. Se quiser, fazemos isso depois."),
+        ]
+    )
+    await grafo.ainvoke({"messages": [HumanMessage("Perdi meu cartão")]}, config("t2"), context=ana)
+    recusa = {"decisions": [{"type": "reject", "message": "Cliente achou o cartão."}]}
+    await grafo.ainvoke(Command(resume=recusa), config("t2"), context=ana)
+
+    assert RegistroDeAcoes(store).buscar("c-001", "bloqueio", "4821") is None
+    (pausa,) = (await grafo.aget_state(config("t2"))).interrupts
+    assert pausa.value["tipo"] == "revisao"
+
+
+async def test_acao_repetida_em_outro_atendimento_nao_duplica(montar, banco, ana):
+    roteiro = [chamada("bloquear_cartao", final_cartao="4821", motivo="roubo"), AIMessage("Bloqueado.")]
+    grafo = montar(roteiro * 2)
+    for thread in ("t3", "t4"):
+        await grafo.ainvoke({"messages": [HumanMessage("Roubaram meu cartão")]}, config(thread), context=ana)
+        await grafo.ainvoke(Command(resume={"decisions": [{"type": "approve"}]}), config(thread), context=ana)
+
+    estado = await grafo.aget_state(config("t4"))
+    assert banco.buscar_cliente("c-001").cartao("4821").status == "bloqueado"
+    assert estado.interrupts[0].value["tipo"] == "revisao"
+    acoes = await RegistroDeAcoes(grafo.store).listar("c-001")
+    assert [a["tipo"] for a in acoes] == ["bloqueio"]
+
+
+async def test_golpe_vai_para_seguranca_e_descarte_vira_feedback(montar, store, ana):
+    grafo = montar()  # nenhuma chamada de modelo: regra + resposta fixa
+    await grafo.ainvoke({"messages": [HumanMessage("Acho que caí num golpe")]}, config("t5"), context=ana)
+    (pausa,) = (await grafo.aget_state(config("t5"))).interrupts
+    assert (pausa.value["destino"], pausa.value["triagem_por"]) == ("seguranca", "regra")
+    assert pausa.value["sugestao"].startswith("Ana, sinto muito")
+
+    final = await grafo.ainvoke(Command(resume={"acao": "descartar"}), config("t5"), context=ana)
+    assert [m.type for m in final["messages"]] == ["human"]  # nada foi enviado ao cliente
+    (feedback,) = await store.asearch(("atendentes", "atendente-teste", "feedback"))
+    assert feedback.value["acao"] == "descartar"
+
+
+async def test_fato_guardado_volta_no_proximo_atendimento(montar, store, ana):
+    grafo = montar(
+        [
+            chamada("lembrar_do_cliente", fato="Prefere contato por e-mail."),
+            AIMessage("Anotado, Ana."),
+        ]
+    )
+    await grafo.ainvoke(
+        {"messages": [HumanMessage("Pix: prefiro que me avisem por e-mail")]}, config("t6"), context=ana
+    )
+    fatos = [i.value["fato"] for i in await store.asearch(("clientes", "c-001", "memorias"), query="contato")]
+    assert fatos == ["Prefere contato por e-mail."]

@@ -1,0 +1,57 @@
+[
+  {
+    "id": "c-001",
+    "nome": "Ana Souza",
+    "segmento": "Varejo",
+    "saldo": 3240.55,
+    "pacote": "Essencial",
+    "limite_pix_diurno": 5000.00,
+    "limite_pix_noturno": 1000.00,
+    "cartoes": [
+      {"final": "4821", "tipo": "credito", "limite": 6000.00},
+      {"final": "1937", "tipo": "debito", "limite": 2000.00}
+    ],
+    "transacoes": [
+      {"id": "t-1002", "data": "2026-12-05", "descricao": "LOJA ONLINE XPTO*DIGITAL", "valor": 899.90, "meio": "cartao", "cartao_final": "4821"},
+      {"id": "t-1001", "data": "2026-12-05", "descricao": "MERCADO BOM PRECO", "valor": 187.40, "meio": "cartao", "cartao_final": "4821"},
+      {"id": "t-1003", "data": "2026-12-04", "descricao": "POSTO CENTRAL", "valor": 220.00, "meio": "cartao", "cartao_final": "1937"},
+      {"id": "t-1004", "data": "2026-12-03", "descricao": "STREAMING PLUS", "valor": 39.90, "meio": "cartao", "cartao_final": "4821"},
+      {"id": "p-2001", "data": "2026-12-06", "descricao": "Pix enviado", "valor": 1500.00, "meio": "pix", "contraparte": "Carlos M. (chave aleatória)"},
+      {"id": "p-2002", "data": "2026-12-02", "descricao": "Pix enviado", "valor": 80.00, "meio": "pix", "contraparte": "Padaria Trigo Bom"}
+    ]
+  },
+  {
+    "id": "c-002",
+    "nome": "Bruno Lima",
+    "segmento": "Alta renda",
+    "saldo": 48210.00,
+    "pacote": "Completo",
+    "limite_pix_diurno": 20000.00,
+    "limite_pix_noturno": 5000.00,
+    "cartoes": [
+      {"final": "7750", "tipo": "credito", "limite": 30000.00}
+    ],
+    "transacoes": [
+      {"id": "t-3001", "data": "2026-12-06", "descricao": "CIA AEREA VOE BEM", "valor": 2840.00, "meio": "cartao", "cartao_final": "7750"},
+      {"id": "t-3002", "data": "2026-12-01", "descricao": "HOTEL BEIRA MAR", "valor": 1960.00, "meio": "cartao", "cartao_final": "7750"},
+      {"id": "p-4001", "data": "2026-12-04", "descricao": "Pix enviado", "valor": 3500.00, "meio": "pix", "contraparte": "Imobiliária Casa Nova"}
+    ]
+  },
+  {
+    "id": "c-003",
+    "nome": "Carla Mendes",
+    "segmento": "Universitário",
+    "saldo": 312.18,
+    "pacote": "Universitário",
+    "limite_pix_diurno": 1000.00,
+    "limite_pix_noturno": 200.00,
+    "cartoes": [
+      {"final": "3302", "tipo": "credito", "limite": 800.00}
+    ],
+    "transacoes": [
+      {"id": "t-5001", "data": "2026-12-05", "descricao": "LIVRARIA CAMPUS", "valor": 129.90, "meio": "cartao", "cartao_final": "3302"},
+      {"id": "t-5002", "data": "2026-12-03", "descricao": "APP DE TRANSPORTE", "valor": 23.50, "meio": "cartao", "cartao_final": "3302"},
+      {"id": "p-6001", "data": "2026-12-01", "descricao": "Pix enviado", "valor": 450.00, "meio": "pix", "contraparte": "República Estudantil"}
+    ]
+  }
+]

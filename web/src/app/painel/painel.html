@@ -1,0 +1,113 @@
+<aside class="painel" aria-label="Painel do copiloto">
+  <section>
+    <h2>Passos do copiloto</h2>
+    <ol class="passos" aria-live="polite">
+      @for (p of atendimento.passos(); track $index) {
+        <li [class]="p.etapa">
+          @switch (p.etapa) {
+            @case ('triagem') {
+              <strong>Triagem: {{ rotulo(p.destino) }}</strong>
+              <span class="selo" [class.regra]="p.por === 'regra'">{{ p.por === 'regra' ? 'por regra' : 'pelo modelo' }}</span>
+              <small>{{ p.motivo }}</small>
+            }
+            @case ('ferramenta') {
+              <strong>Chamou {{ rotulo(p.nome) }}</strong>
+              @if (argumentos(p.args); as args) {
+                <small>{{ args }}</small>
+              }
+            }
+            @case ('resultado') {
+              <details>
+                <summary>{{ rotulo(p.nome) }} respondeu</summary>
+                <pre>{{ p.texto }}</pre>
+              </details>
+            }
+            @case ('sugestao') {
+              <strong>Sugestão pronta</strong>
+              <small>Especialista: {{ rotulo(p.especialista) }}</small>
+            }
+            @case ('descartada') {
+              <strong>Sugestão descartada</strong>
+            }
+          }
+        </li>
+      } @empty {
+        @if (!atendimento.ocupado()) {
+          <li class="vazio">Os passos aparecem aqui quando o cliente escrever.</li>
+        }
+      }
+      @if (atendimento.ocupado()) {
+        <li class="pensando">Trabalhando…</li>
+      }
+    </ol>
+  </section>
+
+  @if (acoes(); as pendencia) {
+    <section class="decisao">
+      <h2>Aprovar ação</h2>
+      <p>O copiloto quer executar:</p>
+      <ul class="acoes">
+        @for (a of pendencia.acoes; track $index) {
+          <li>
+            <strong>{{ rotulo(a.nome) }}</strong>
+            <small>{{ argumentos(a.args) }}</small>
+          </li>
+        }
+      </ul>
+      <label for="motivo">Motivo, se recusar (o copiloto lê)</label>
+      <input id="motivo" [value]="motivoDaRecusa()" (input)="motivoDaRecusa.set($any($event.target).value)" />
+      <div class="botoes">
+        <button type="button" (click)="decidir('reject')" [disabled]="atendimento.ocupado()">Recusar</button>
+        <button type="button" class="primario" (click)="decidir('approve')" [disabled]="atendimento.ocupado()">
+          Aprovar
+        </button>
+      </div>
+    </section>
+  }
+
+  @if (revisao(); as pendencia) {
+    <section class="decisao">
+      <h2>Revisar resposta</h2>
+      @for (alerta of pendencia.alertas; track alerta) {
+        <p class="alerta" role="alert">⚠ {{ alerta }}</p>
+      }
+      <label for="rascunho">Resposta ao cliente {{ editado() ? '(editada)' : '' }}</label>
+      <textarea
+        id="rascunho"
+        rows="8"
+        [value]="rascunho()"
+        (input)="rascunho.set($any($event.target).value)"
+      ></textarea>
+      <div class="botoes">
+        <button type="button" (click)="atendimento.revisar('descartar')" [disabled]="atendimento.ocupado()">
+          Descartar
+        </button>
+        <button type="button" class="primario" (click)="enviarResposta()" [disabled]="atendimento.ocupado() || !rascunho().trim()">
+          {{ editado() ? 'Enviar editada' : 'Aprovar e enviar' }}
+        </button>
+      </div>
+    </section>
+  }
+
+  @if (atendimento.memoria(); as memoria) {
+    <section>
+      <h2>Memória do cliente</h2>
+      <h3>Fatos guardados</h3>
+      <ul class="memoria">
+        @for (fato of memoria.fatos; track $index) {
+          <li>{{ fato }}</li>
+        } @empty {
+          <li class="vazio">Nada ainda.</li>
+        }
+      </ul>
+      <h3>Ações registradas</h3>
+      <ul class="memoria">
+        @for (acao of memoria.acoes; track acao['protocolo']) {
+          <li>{{ acao['protocolo'] }} · {{ acao['tipo'] }} · {{ acao['referencia'] }}</li>
+        } @empty {
+          <li class="vazio">Nenhuma.</li>
+        }
+      </ul>
+    </section>
+  }
+</aside>

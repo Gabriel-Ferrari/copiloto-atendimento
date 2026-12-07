@@ -1,0 +1,20 @@
+# Postgres com pgvector: memória curta (checkpointer) e longa (store) persistentes.
+# Senha só para desenvolvimento local.
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: copiloto
+      POSTGRES_PASSWORD: copiloto
+      POSTGRES_DB: copiloto
+    ports:
+      - "5433:5432"
+    volumes:
+      - dados:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U copiloto"]
+      interval: 2s
+      retries: 15
+
+volumes:
+  dados:

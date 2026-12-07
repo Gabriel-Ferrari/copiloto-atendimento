@@ -1,0 +1,49 @@
+[project]
+name = "copiloto"
+version = "0.1.0"
+description = "Copiloto de atendimento bancário: agentes em LangGraph que preparam a resposta e o atendente aprova."
+readme = "README.md"
+authors = [
+    { name = "Gabriel Ferrari Silva", email = "54036147+Gabriel-Ferrari@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.165.2",
+    "langchain>=1.5.2",
+    "langchain-google-genai>=4.5.4",
+    "langchain-tavily>=0.2.18",
+    "langgraph>=1.2.25",
+    "langgraph-checkpoint-postgres>=3.2.1",
+    "langmem>=0.0.30",
+    "psycopg[binary,pool]>=3.3.9",
+    "pydantic-settings>=2.16.4",
+    "uvicorn[standard]>=0.56.0",
+]
+
+[project.scripts]
+copiloto = "copiloto:main"
+
+[build-system]
+requires = ["uv_build>=0.13.4,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.6",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["E501"]  # o formatter cuida do tamanho do código; textos longos ficam inteiros

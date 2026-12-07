@@ -1,0 +1,150 @@
+"""API HTTP do copiloto. As rotas que rodam o grafo respondem em SSE, passo a passo."""
+
+from collections.abc import AsyncIterable, AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from typing import Annotated, Any
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, status
+from fastapi.sse import EventSourceResponse, ServerSentEvent
+from langchain_core.messages import HumanMessage
+from langgraph.types import Command
+
+from copiloto.api import esquemas as e
+from copiloto.api.eventos import config_do, executar, pendencia
+from copiloto.dependencias import Dependencias, abrir_dependencias
+from copiloto.dominio import Cliente, ClienteNaoEncontrado, Contexto
+from copiloto.guardrails import mascarar
+from copiloto.memoria.cliente import todas_as_lembrancas
+from copiloto.memoria.registro import RegistroDeAcoes
+
+NS_ATENDIMENTOS = ("atendimentos",)
+rotas = APIRouter(prefix="/api")
+
+
+def _deps(request: Request) -> Dependencias:
+    return request.app.state.deps
+
+
+Deps = Annotated[Dependencias, Depends(_deps)]
+
+
+async def _sessao(atendimento_id: str, deps: Deps) -> Contexto:
+    item = await deps.store.aget(NS_ATENDIMENTOS, atendimento_id)
+    if item is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Atendimento não encontrado.")
+    return Contexto(**item.value)
+
+
+Sessao = Annotated[Contexto, Depends(_sessao)]
+
+
+async def _pendente(deps: Dependencias, atendimento_id: str) -> dict[str, Any] | None:
+    return pendencia(await deps.grafo.aget_state(config_do(atendimento_id)))
+
+
+def _esperando(tipo: str | None):
+    """Garante que o atendimento espera exatamente esta decisão (None: nenhuma) antes de rodar o grafo."""
+
+    async def verificar(atendimento_id: str, contexto: Sessao, deps: Deps) -> Contexto:
+        pendente = await _pendente(deps, atendimento_id)
+        if (pendente or {}).get("tipo") != tipo:
+            esperado = pendente["tipo"] if pendente else "nenhuma"
+            raise HTTPException(status.HTTP_409_CONFLICT, f"Decisão pendente neste atendimento: {esperado}.")
+        return contexto
+
+    return verificar
+
+
+def _resumo(cliente: Cliente) -> e.ClienteResumo:
+    return e.ClienteResumo(id=cliente.id, nome=cliente.nome, segmento=cliente.segmento)
+
+
+@rotas.get("/clientes")
+async def listar_clientes(deps: Deps) -> list[e.ClienteResumo]:
+    return [_resumo(c) for c in deps.banco.listar_clientes()]
+
+
+@rotas.get("/clientes/{cliente_id}/memoria")
+async def memoria_do_cliente(cliente_id: str, deps: Deps) -> e.MemoriaDoCliente:
+    return e.MemoriaDoCliente(
+        fatos=await todas_as_lembrancas(deps.store, cliente_id),
+        acoes=await RegistroDeAcoes(deps.store).listar(cliente_id),
+    )
+
+
+@rotas.post("/atendimentos", status_code=status.HTTP_201_CREATED)
+async def criar_atendimento(corpo: e.NovoAtendimento, deps: Deps) -> e.AtendimentoCriado:
+    try:
+        deps.banco.buscar_cliente(corpo.cliente_id)
+    except ClienteNaoEncontrado:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Cliente não encontrado.") from None
+    atendimento_id = str(uuid4())
+    sessao = Contexto(cliente_id=corpo.cliente_id, atendente_id=corpo.atendente_id)
+    await deps.store.aput(NS_ATENDIMENTOS, atendimento_id, vars(sessao), index=False)
+    return e.AtendimentoCriado(id=atendimento_id)
+
+
+@rotas.get("/atendimentos/{atendimento_id}")
+async def ver_atendimento(atendimento_id: str, contexto: Sessao, deps: Deps) -> e.Atendimento:
+    estado = await deps.grafo.aget_state(config_do(atendimento_id))
+    mensagens = [
+        e.MensagemDaConversa(autor="cliente" if m.type == "human" else "banco", texto=m.text)
+        for m in estado.values.get("messages", [])
+    ]
+    return e.Atendimento(
+        id=atendimento_id,
+        cliente=_resumo(deps.banco.buscar_cliente(contexto.cliente_id)),
+        mensagens=mensagens,
+        pendente=pendencia(estado),
+    )
+
+
+@rotas.post("/atendimentos/{atendimento_id}/mensagens", response_class=EventSourceResponse)
+async def enviar_mensagem(
+    atendimento_id: str, corpo: e.NovaMensagem, contexto: Annotated[Contexto, Depends(_esperando(None))], deps: Deps
+) -> AsyncIterable[ServerSentEvent]:
+    texto = mascarar(corpo.texto)
+    yield ServerSentEvent(data={"autor": "cliente", "texto": texto}, event="mensagem")
+    async for evento in executar(deps.grafo, {"messages": [HumanMessage(texto)]}, contexto, atendimento_id):
+        yield evento
+
+
+@rotas.post("/atendimentos/{atendimento_id}/acoes", response_class=EventSourceResponse)
+async def decidir_acoes(
+    atendimento_id: str,
+    corpo: e.DecisoesDeAcoes,
+    contexto: Annotated[Contexto, Depends(_esperando("acoes"))],
+    deps: Deps,
+) -> AsyncIterable[ServerSentEvent]:
+    decisoes = [d.model_dump(exclude_none=True) for d in corpo.decisoes]
+    async for evento in executar(deps.grafo, Command(resume={"decisions": decisoes}), contexto, atendimento_id):
+        yield evento
+
+
+@rotas.post("/atendimentos/{atendimento_id}/revisao", response_class=EventSourceResponse)
+async def revisar(
+    atendimento_id: str,
+    corpo: e.DecisaoDeRevisao,
+    contexto: Annotated[Contexto, Depends(_esperando("revisao"))],
+    deps: Deps,
+) -> AsyncIterable[ServerSentEvent]:
+    async for evento in executar(deps.grafo, Command(resume=corpo.model_dump()), contexto, atendimento_id):
+        yield evento
+
+
+def criar_app(
+    dependencias: Callable[[], AbstractAsyncContextManager[Dependencias]] = abrir_dependencias,
+) -> FastAPI:
+    @asynccontextmanager
+    async def ciclo_de_vida(app: FastAPI) -> AsyncIterator[None]:
+        async with dependencias() as deps:
+            app.state.deps = deps
+            yield
+
+    app = FastAPI(title="Copiloto de atendimento", lifespan=ciclo_de_vida)
+    app.include_router(rotas)
+    return app
+
+
+app = criar_app()

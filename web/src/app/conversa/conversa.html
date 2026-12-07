@@ -1,0 +1,47 @@
+<section class="conversa" aria-label="Conversa com o cliente">
+  @if (atendimento.cliente(); as cliente) {
+    <header>
+      <strong>{{ cliente.nome }}</strong>
+      <span>{{ cliente.segmento }}</span>
+    </header>
+
+    <ol class="mensagens" #lista aria-live="polite">
+      @for (m of atendimento.mensagens(); track $index) {
+        <li [class]="m.autor">
+          <span class="autor">{{ m.autor === 'cliente' ? cliente.nome : 'Banco (enviado pelo atendente)' }}</span>
+          <p>{{ m.texto }}</p>
+        </li>
+      } @empty {
+        <li class="vazio">
+          <p>Escreva como se fosse o cliente, ou use um exemplo:</p>
+          <div class="exemplos">
+            @for (exemplo of exemplos; track exemplo) {
+              <button type="button" (click)="texto.set(exemplo)">{{ exemplo }}</button>
+            }
+          </div>
+        </li>
+      }
+    </ol>
+
+    <form (submit)="$event.preventDefault(); enviar()">
+      <label for="mensagem" class="oculto">Mensagem do cliente</label>
+      <textarea
+        id="mensagem"
+        rows="2"
+        placeholder="Mensagem do cliente… (Enter envia, Shift+Enter quebra linha)"
+        [value]="texto()"
+        (input)="texto.set($any($event.target).value)"
+        (keydown)="aoTeclar($event)"
+      ></textarea>
+      <button type="submit" class="primario" [disabled]="!atendimento.podeEnviar() || !texto().trim()">Enviar</button>
+    </form>
+    @if (atendimento.pendente()) {
+      <p class="dica">Decida no painel do copiloto antes da próxima mensagem.</p>
+    }
+  } @else {
+    <div class="inicio">
+      <h2>Nenhum atendimento aberto</h2>
+      <p>Escolha um cliente fictício no topo e clique em <strong>Novo atendimento</strong>.</p>
+    </div>
+  }
+</section>

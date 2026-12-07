@@ -1,0 +1,29 @@
+<header class="topo">
+  <div class="marca">
+    <span class="logo" aria-hidden="true">◆</span>
+    <div>
+      <h1>Copiloto de atendimento</h1>
+      <p>O copiloto prepara a resposta; você decide o que chega ao cliente.</p>
+    </div>
+  </div>
+  <form class="novo" (submit)="$event.preventDefault(); iniciar(cliente.value)">
+    <label for="cliente">Cliente</label>
+    <select id="cliente" #cliente>
+      @for (c of atendimento.clientes(); track c.id) {
+        <option [value]="c.id">{{ c.nome }} · {{ c.segmento }}</option>
+      }
+    </select>
+    <button type="submit" class="primario" [disabled]="!atendimento.clientes().length || atendimento.ocupado()">
+      Novo atendimento
+    </button>
+  </form>
+</header>
+
+@if (atendimento.erro(); as erro) {
+  <p class="erro" role="alert">{{ erro }}</p>
+}
+
+<main class="area">
+  <app-conversa />
+  <app-painel />
+</main>

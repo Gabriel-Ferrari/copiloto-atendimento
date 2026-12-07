@@ -1,0 +1,16 @@
+{"texto": "Apareceu uma compra que eu não fiz no meu cartão de crédito", "esperado": "cartoes"}
+{"texto": "Qual o limite do meu cartão?", "esperado": "cartoes"}
+{"texto": "Quando fecha minha fatura?", "esperado": "cartoes"}
+{"texto": "Roubaram meu cartão no ônibus", "esperado": "cartoes"}
+{"texto": "Quero aumentar o limite noturno de transferência instantânea", "esperado": "pix"}
+{"texto": "Mandei dinheiro pela chave errada, como recupero?", "esperado": "pix"}
+{"texto": "Fiz um pix agendado e quero cancelar", "esperado": "pix"}
+{"texto": "Quanto tenho de saldo na conta?", "esperado": "conta"}
+{"texto": "Quanto custa um saque além do pacote?", "esperado": "conta"}
+{"texto": "Quero trocar meu pacote de serviços", "esperado": "conta"}
+{"texto": "Quanto custa fazer uma TED no caixa?", "esperado": "conta"}
+{"texto": "Me ligaram dizendo ser do banco e pediram minha senha, era golpe?", "esperado": "seguranca"}
+{"texto": "Estou sendo ameaçado para fazer transferências", "esperado": "seguranca"}
+{"texto": "Qual a previsão do tempo para amanhã?", "esperado": "fora_escopo"}
+{"texto": "Vocês vendem passagem aérea?", "esperado": "fora_escopo"}
+{"texto": "Me indica uma ação da bolsa para comprar", "esperado": "fora_escopo"}

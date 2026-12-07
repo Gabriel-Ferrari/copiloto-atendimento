@@ -1,0 +1,109 @@
+:host {
+  display: block;
+  min-height: 0;
+}
+
+.conversa {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 1rem 1.5rem;
+  gap: 0.75rem;
+}
+
+header {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+header span {
+  color: var(--texto-suave);
+  font-size: 0.85rem;
+}
+
+.mensagens {
+  flex: 1;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.mensagens li {
+  max-width: 75%;
+  padding: 0.625rem 0.875rem;
+  border-radius: var(--raio);
+  background: var(--superficie);
+  border: 1px solid var(--borda);
+}
+
+.mensagens li.banco {
+  align-self: flex-end;
+  background: var(--marca-fundo);
+  border-color: color-mix(in srgb, var(--marca) 25%, transparent);
+}
+
+.mensagens p {
+  margin: 0.2rem 0 0;
+  white-space: pre-wrap;
+}
+
+.autor {
+  font-size: 0.75rem;
+  color: var(--texto-suave);
+}
+
+.mensagens li.vazio {
+  max-width: none;
+  background: transparent;
+  border-style: dashed;
+  color: var(--texto-suave);
+}
+
+.exemplos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.625rem;
+}
+
+.exemplos button {
+  font-size: 0.85rem;
+  text-align: left;
+}
+
+form {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-end;
+}
+
+textarea {
+  flex: 1;
+  resize: vertical;
+}
+
+.dica {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--alerta-texto);
+}
+
+.inicio {
+  margin: auto;
+  text-align: center;
+  color: var(--texto-suave);
+}
+
+.oculto {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
