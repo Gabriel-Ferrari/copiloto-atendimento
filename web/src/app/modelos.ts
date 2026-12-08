@@ -19,6 +19,17 @@ export type Passo =
   | { etapa: 'editada'; nome: string; args: Record<string, unknown> }
   | { etapa: 'descartada' };
 
+/** Pedaço do rascunho que chega enquanto o modelo escreve (evento `texto`). */
+export interface PedacoDoRascunho {
+  especialista: string;
+  texto: string;
+}
+
+/** Parte do rascunho ao vivo; fica pronta quando chega o passo `sugestao` do especialista. */
+export interface ParteDoRascunho extends PedacoDoRascunho {
+  pronta: boolean;
+}
+
 export interface PendenciaDeRevisao {
   tipo: 'revisao';
   sugestao: string;

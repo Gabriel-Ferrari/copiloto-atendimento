@@ -13,7 +13,8 @@ eles ficam na memória da API até ela reiniciar.
 - **Triagem mista:** regras fixas resolvem o óbvio sem gastar chamada (golpe, cartão roubado, Pix). O modelo,
   com saída estruturada, classifica o resto e aponta todos os assuntos da mensagem.
 - **Um assunto de cada vez:** com mais de um assunto ("limite do Pix e meus cartões"), os especialistas respondem
-  em fila. Cada um completa o rascunho do anterior, e os alertas consideram tudo o que foi consultado.
+  em fila. Cada um escreve só a sua parte, que entra depois da anterior, e os alertas consideram tudo o que foi
+  consultado.
 - **Especialistas:** um agente por assunto (cartões, Pix, conta), cada um com as próprias ferramentas. Para criar um
   novo, basta um item em `especialistas_do_banco`: a triagem e o grafo se ajustam sozinhos.
 - **Humano no controle, em dois pontos:**
@@ -37,7 +38,9 @@ eles ficam na memória da API até ela reiniciar.
 - **Custo e tracing:** cada atendimento soma os tokens do modelo e o custo estimado pela tabela de preços
   (`consumo.py`), que aparecem no painel e em `GET /api/atendimentos/{id}`. Com `LANGSMITH_*` no `.env`, cada
   execução vira um trace no LangSmith, agrupado por atendimento e filtrável por cliente e atendente.
-- **Passo a passo ao vivo:** a API responde em SSE, e o front mostra triagem, ferramentas e resultados conforme acontecem.
+- **Passo a passo ao vivo:** a API responde em SSE, e o front mostra triagem, ferramentas e resultados conforme
+  acontecem. O rascunho aparece enquanto o modelo escreve (`stream_mode="messages"`); a versão que vale, já com os
+  alertas, chega na revisão.
 
 ## Arquitetura
 
@@ -127,7 +130,7 @@ Fácil:
 - [ ] Mais casos no eval da triagem, incluindo mensagens ambíguas e conversas de vários turnos.
 
 Médio:
-- [ ] Streaming de tokens da sugestão (`stream_mode="messages"`), para o texto aparecer enquanto o modelo escreve.
+- [x] Streaming de tokens da sugestão (`stream_mode="messages"`), para o texto aparecer enquanto o modelo escreve.
 - [x] Decisão `edit` na aprovação: o atendente corrige os argumentos antes de a ação rodar.
 - [ ] Avaliar a fundamentação das respostas com LLM-as-judge, usando os descartes e as edições como base.
 - [x] Tracing e custo por atendimento (LangSmith ou OpenTelemetry).

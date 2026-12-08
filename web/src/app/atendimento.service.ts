@@ -7,7 +7,9 @@ import {
   DecisaoDeAcao,
   MemoriaDoCliente,
   MensagemDaConversa,
+  ParteDoRascunho,
   Passo,
+  PedacoDoRascunho,
   Pendencia,
 } from './modelos';
 import { postSse } from './sse';
@@ -22,6 +24,14 @@ export class AtendimentoService {
   readonly atendimentoId = signal<string | null>(null);
   readonly mensagens = signal<MensagemDaConversa[]>([]);
   readonly passos = signal<Passo[]>([]);
+  /** O rascunho enquanto o modelo escreve, uma parte por especialista. O que vale é a sugestão da revisão. */
+  readonly partes = signal<ParteDoRascunho[]>([]);
+  readonly rascunhoAoVivo = computed(() =>
+    this.partes()
+      .map((p) => p.texto.trim())
+      .filter(Boolean)
+      .join('\n\n'),
+  );
   readonly pendente = signal<Pendencia | null>(null);
   readonly memoria = signal<MemoriaDoCliente | null>(null);
   readonly consumo = signal<Consumo | null>(null);
@@ -48,6 +58,7 @@ export class AtendimentoService {
       this.atendimentoId.set(id);
       this.mensagens.set([]);
       this.passos.set([]);
+      this.partes.set([]);
       this.pendente.set(null);
       this.consumo.set(null);
       await this.atualizarMemoria();
@@ -82,6 +93,7 @@ export class AtendimentoService {
     this.atendimentoId.set(null);
     this.mensagens.set([]);
     this.passos.set([]);
+    this.partes.set([]);
     this.pendente.set(null);
     this.memoria.set(null);
     this.consumo.set(null);
@@ -90,10 +102,12 @@ export class AtendimentoService {
 
   enviar(texto: string): Promise<void> {
     this.passos.set([]);
+    this.partes.set([]);
     return this.rodar('mensagens', { texto });
   }
 
   revisar(acao: 'aprovar' | 'editar' | 'descartar', texto?: string): Promise<void> {
+    this.partes.set([]);
     return this.rodar('revisao', { acao, texto });
   }
 
@@ -110,7 +124,8 @@ export class AtendimentoService {
     try {
       for await (const { evento, dados } of postSse(`/api/atendimentos/${id}/${rota}`, corpo)) {
         if (evento === 'mensagem') this.mensagens.update((m) => [...m, dados as MensagemDaConversa]);
-        else if (evento === 'passo') this.passos.update((p) => [...p, dados as Passo]);
+        else if (evento === 'texto') this.escrever(dados as PedacoDoRascunho);
+        else if (evento === 'passo') this.registrar(dados as Passo);
         else if (evento === 'pendente') this.pendente.set(dados as Pendencia);
         else if (evento === 'consumo') this.consumo.set(dados as Consumo);
         else if (evento === 'erro') this.erro.set((dados as { mensagem: string }).mensagem);
@@ -121,6 +136,25 @@ export class AtendimentoService {
       this.ocupado.set(false);
       await this.atualizarMemoria();
     }
+  }
+
+  private escrever({ especialista, texto }: PedacoDoRascunho): void {
+    this.partes.update((partes) => {
+      const ultima = partes.at(-1);
+      if (ultima?.especialista === especialista && !ultima.pronta) {
+        return [...partes.slice(0, -1), { ...ultima, texto: ultima.texto + texto }];
+      }
+      return [...partes, { especialista, texto, pronta: false }];
+    });
+  }
+
+  private registrar(passo: Passo): void {
+    this.passos.update((p) => [...p, passo]);
+    const ultima = this.partes().at(-1);
+    if (!ultima || ultima.pronta) return;
+    // texto escrito antes de chamar uma ferramenta não entra na resposta
+    if (passo.etapa === 'ferramenta') this.partes.update((p) => [...p.slice(0, -1), { ...ultima, texto: '' }]);
+    else if (passo.etapa === 'sugestao') this.partes.update((p) => [...p.slice(0, -1), { ...ultima, pronta: true }]);
   }
 
   /** Apaga um fato da memória do cliente, a pedido dele. Não dá para desfazer. */

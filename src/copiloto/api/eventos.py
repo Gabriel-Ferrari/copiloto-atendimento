@@ -1,7 +1,8 @@
 """Traduz a execução do grafo em eventos SSE para o front.
 
-Eventos: `mensagem` (entrou na conversa), `passo` (o que o copiloto está fazendo), `pendente`
-(espera decisão do atendente), `consumo` (tokens e custo do atendimento até aqui), `erro` e `fim`.
+Eventos: `mensagem` (entrou na conversa), `passo` (o que o copiloto está fazendo), `texto` (pedaço do rascunho
+enquanto o modelo escreve), `pendente` (espera decisão do atendente), `consumo` (tokens e custo do atendimento até
+aqui), `erro` e `fim`.
 """
 
 import logging
@@ -10,7 +11,7 @@ from typing import Any
 
 from fastapi.sse import ServerSentEvent
 from langchain_core.callbacks import UsageMetadataCallbackHandler
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import StateSnapshot
 
@@ -50,11 +51,15 @@ async def executar(
         "metadata": {"cliente_id": contexto.cliente_id, "atendente_id": contexto.atendente_id},
     }
     try:
-        async for caminho, atualizacao in grafo.astream(
-            entrada, config, context=contexto, stream_mode="updates", subgraphs=True
+        async for caminho, modo, dados in grafo.astream(
+            entrada, config, context=contexto, stream_mode=["updates", "messages"], subgraphs=True
         ):
-            for no, dados in atualizacao.items():
-                for evento in _traduzir(caminho, no, dados):
+            if modo == "messages":
+                if pedaco := _pedaco_do_rascunho(caminho, *dados):
+                    yield pedaco
+                continue
+            for no, atualizacao in dados.items():
+                for evento in _traduzir(caminho, no, atualizacao):
                     yield evento
         if pendente := pendencia(await grafo.aget_state(config)):
             yield ServerSentEvent(data=pendente, event="pendente")
@@ -71,6 +76,17 @@ async def executar(
         except Exception:
             log.exception("Falha ao somar o consumo do atendimento %s", atendimento_id)
     yield ServerSentEvent(data={}, event="fim")
+
+
+def _pedaco_do_rascunho(
+    caminho: tuple[str, ...], mensagem: BaseMessage, meta: dict[str, Any]
+) -> ServerSentEvent | None:
+    """Texto que o agente de um especialista está escrevendo. A triagem e a consolidação da memória também chamam o
+    modelo, mas fora do nó `model` do agente. Texto antes de uma chamada de ferramenta também chega aqui; o front o
+    descarta quando chega o passo `ferramenta`."""
+    if not caminho or meta.get("langgraph_node") != "model" or not (texto := mensagem.text):
+        return None
+    return ServerSentEvent(data={"especialista": caminho[0].split(":")[0], "texto": texto}, event="texto")
 
 
 def _traduzir(caminho: tuple[str, ...], no: str, dados: Any) -> Iterator[ServerSentEvent]:

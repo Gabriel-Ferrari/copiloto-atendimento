@@ -61,8 +61,11 @@ def no_especialista(agente: CompiledStateGraph, banco: Banco):
             {"messages": estado["messages"], "contexto_cliente": "\n\n".join(filter(None, [contexto, divisao]))},
             context=runtime.context,
         )
-        # sem texto (limite de chamadas, falha do modelo), fica o rascunho de quem respondeu antes
-        sugestao = resultado["messages"][-1].text or estado.get("sugestao") or SEM_SUGESTAO
+        # cada especialista escreve só a sua parte, que entra depois das anteriores; assim o texto que o front
+        # mostrou enquanto o modelo escrevia continua valendo
+        sugestao = "\n\n".join(filter(None, [estado.get("sugestao"), resultado["messages"][-1].text.strip()]))
+        if not sugestao and not depois:  # ninguém escreveu nada (limite de chamadas, falha do modelo)
+            sugestao = SEM_SUGESTAO
         consultas = [
             *estado.get("consultas", []),
             *({"ferramenta": m.name, "texto": m.text} for m in resultado["messages"] if isinstance(m, ToolMessage)),

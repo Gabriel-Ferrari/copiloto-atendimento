@@ -125,7 +125,7 @@ async def test_mais_de_um_assunto_passa_por_um_especialista_de_cada_vez(montar, 
             chamada("consultar_limites_pix"),
             AIMessage("Ana, seu limite de Pix de dia é R$ 5.000,00."),
             chamada("listar_cartoes"),
-            AIMessage("Ana, seu limite de Pix de dia é R$ 5.000,00. Seus cartões têm final 4821 e 1937."),
+            AIMessage("Seus cartões têm final 4821 e 1937."),
         ]
     )
     entrada = {"messages": [HumanMessage("qual meu limite do pix e quais são os meus cartões?")]}
@@ -133,7 +133,10 @@ async def test_mais_de_um_assunto_passa_por_um_especialista_de_cada_vez(montar, 
 
     estado = await grafo.aget_state(config("t9"))
     (pausa,) = estado.interrupts
-    assert pausa.value["sugestao"].endswith("Seus cartões têm final 4821 e 1937.")
+    # cada especialista escreve só a sua parte, juntada depois da anterior
+    assert (
+        pausa.value["sugestao"] == "Ana, seu limite de Pix de dia é R$ 5.000,00.\n\nSeus cartões têm final 4821 e 1937."
+    )
     assert pausa.value["destinos"] == ["pix", "cartoes"]
     assert [c["ferramenta"] for c in estado.values["consultas"]] == ["consultar_limites_pix", "listar_cartoes"]
     # o valor veio da consulta do especialista anterior: não vira alerta no rascunho final

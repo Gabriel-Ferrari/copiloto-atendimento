@@ -22,7 +22,7 @@ flowchart TD
     triagem{{"triagem<br/>regras primeiro, o modelo só se nenhuma casar<br/>um ou mais assuntos, vai para o primeiro com Command(goto)"}}
     triagem -.-> cartoes & pix & conta & seguranca & fora_escopo & boas_vindas
     cartoes & pix & conta --> proximo{"proximo_assunto<br/>falta algum assunto na fila?"}
-    proximo -. "sim: o próximo, que completa o rascunho" .-> cartoes & pix & conta
+    proximo -. "sim: o próximo, que escreve a parte dele depois" .-> cartoes & pix & conta
     proximo -- não --> revisao
     seguranca & fora_escopo & boas_vindas --> revisao
     revisao[["revisao<br/>interrupt(): o atendente aprova, edita ou descarta"]]
@@ -30,8 +30,9 @@ flowchart TD
 ```
 
 - O estado (`Estado`) é a conversa mais `destinos`, `fila`, `sugestao`, `alertas` e `consultas`.
-- Com mais de um assunto, os especialistas respondem um de cada vez. Cada um recebe o rascunho do anterior e devolve
-  a resposta completa; `consultas` junta o que todos leram, para os alertas não acusarem o valor que veio de outro.
+- Com mais de um assunto, os especialistas respondem um de cada vez. Cada um recebe o rascunho do anterior e escreve
+  só a continuação, juntada no fim; assim o texto que o front mostrou ao vivo não muda. `consultas` junta o que todos
+  leram, para os alertas não acusarem o valor que veio de outro.
 - O checkpointer salva o estado a cada passo, com `thread_id` igual ao id do atendimento. Por isso a pausa pode durar horas e voltar em outro processo.
 - `triagem` e os especialistas têm `RetryPolicy`: um erro passageiro do Gemini roda o nó de novo.
 
@@ -75,7 +76,7 @@ sequenceDiagram
     A->>API: POST /acoes (approve)
     API->>G: Command(resume=approve)
     G--)API: MED registrado, rascunho pronto, pausa na revisão
-    API-->>A: SSE: passos e pendente (revisão)
+    API-->>A: SSE: passos, rascunho em pedaços e pendente (revisão)
     A->>API: POST /revisao (aprovar ou editar)
     API->>G: Command(resume=decisão)
     G--)API: resposta aprovada entra no estado

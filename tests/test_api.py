@@ -171,3 +171,14 @@ def test_apagar_fato(cliente_http, store):
     assert cliente_http.get("/api/clientes/c-001/memoria").json()["fatos"] == []
     assert cliente_http.delete("/api/clientes/c-001/memoria/k1").status_code == 404
     assert cliente_http.delete("/api/clientes/c-002/memoria/k1").status_code == 404  # a chave é de outro cliente
+
+
+def test_rascunho_chega_em_pedacos_enquanto_o_modelo_escreve(abrir_http):
+    with abrir_http([AIMessage("Ana, qual dos seus cartões você perdeu?")]) as http:
+        atendimento = http.post("/api/atendimentos", json={"cliente_id": "c-001"}).json()["id"]
+        recebidos = eventos(http.post(f"/api/atendimentos/{atendimento}/mensagens", json={"texto": "Perdi meu cartão"}))
+
+    pedacos = [dados for nome, dados in recebidos if nome == "texto"]
+    assert len(pedacos) > 1
+    assert {p["especialista"] for p in pedacos} == {"cartoes"}
+    assert "".join(p["texto"] for p in pedacos) == dict(recebidos)["pendente"]["sugestao"]

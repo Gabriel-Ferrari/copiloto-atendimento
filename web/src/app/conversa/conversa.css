@@ -111,6 +111,16 @@
   }
 }
 
+.mensagens > li.ao-vivo {
+  align-self: flex-end;
+  width: min(34rem, 100%);
+  max-width: none;
+  padding: 0.625rem 0.875rem;
+  border: 1.5px dashed var(--borda);
+  border-radius: var(--raio) var(--raio) 0.25rem var(--raio);
+  background: var(--superficie);
+}
+
 .mensagens > li.rascunho {
   align-self: flex-end;
   width: min(34rem, 100%);

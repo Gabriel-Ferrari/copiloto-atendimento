@@ -1,11 +1,15 @@
 """Testes sem chamar nenhum modelo: modelo falso com respostas roteirizadas e embeddings determinísticos."""
 
+import json
+import re
 from collections.abc import Iterable
 
 import pytest
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.messages.tool import tool_call_chunk as create_tool_call_chunk
+from langchain_core.outputs import ChatGenerationChunk
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 
@@ -32,6 +36,29 @@ class ModeloFalso(GenericFakeChatModel):
 
     def bind_tools(self, tools, **kwargs):
         return self
+
+    def _stream(self, messages, stop=None, run_manager=None, **kwargs):
+        # o do GenericFakeChatModel perde as chamadas de ferramenta e o uso; aqui eles vão no último pedaço
+        mensagem = self._generate(messages, stop=stop, **kwargs).generations[0].message
+        pedacos = re.split(r"(\s)", mensagem.text)
+        for i, pedaco in enumerate(pedacos):
+            fim = i == len(pedacos) - 1
+            chamadas = [
+                create_tool_call_chunk(name=c["name"], args=json.dumps(c["args"]), id=c["id"], index=j)
+                for j, c in enumerate(mensagem.tool_calls if fim else [])
+            ]
+            extra = {"usage_metadata": mensagem.usage_metadata, "chunk_position": "last"} if fim else {}
+            parte = AIMessageChunk(
+                content=pedaco,
+                id=mensagem.id,
+                tool_call_chunks=chamadas,
+                response_metadata=mensagem.response_metadata if fim else {},
+                **extra,
+            )
+            chunk = ChatGenerationChunk(message=parte)
+            if run_manager:
+                run_manager.on_llm_new_token(pedaco, chunk=chunk)
+            yield chunk
 
 
 def modelo(respostas: Iterable[AIMessage] = ()) -> ModeloFalso:

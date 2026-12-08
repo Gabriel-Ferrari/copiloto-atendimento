@@ -32,21 +32,22 @@ estão os fatos guardados mais próximos dele. Decida:
 
 
 def divisao_de_assuntos(assunto: str, destinos: list[str], rascunho: str | None) -> str:
-    """Mensagem com mais de um assunto: cada especialista responde a sua parte, um depois do outro."""
+    """Mensagem com mais de um assunto: cada especialista escreve a sua parte, que entra depois da anterior."""
     if len(destinos) == 1:
         return ""
     texto = (
         f"A mensagem do cliente tem mais de um assunto ({', '.join(destinos)}), e cada um é atendido por um "
         f"especialista, um de cada vez. Você cuida só de {assunto}: não consulte nem responda os outros assuntos. "
-        "O limite de 5 frases vale para cada assunto."
+        "Escreva só a sua parte, em até 5 frases. As partes são juntadas, na ordem, numa resposta só."
     )
     if rascunho:
         texto += (
-            "\nOs especialistas anteriores já escreveram este rascunho, com as consultas deles conferidas:\n"
+            "\nA resposta já começa com o que os especialistas anteriores escreveram:\n"
             f'"""\n{rascunho}\n"""\n'
-            "Devolva a resposta completa ao cliente: o rascunho (pode ajustar a redação para virar uma resposta só, "
-            "sem repetir a saudação) mais a sua parte. Mantenha as fontes entre colchetes como estão."
+            "Escreva só a continuação: sem saudação e sem repetir o que já está acima."
         )
+    if assunto != destinos[-1]:
+        texto += "\nOutro especialista continua a resposta depois de você: não se despeça nem ofereça mais ajuda."
     return texto
 
 

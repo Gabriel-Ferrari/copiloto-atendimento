@@ -17,6 +17,13 @@
         </li>
       }
       @if (atendimento.ocupado()) {
+        @if (atendimento.rascunhoAoVivo(); as rascunho) {
+          <!-- aria-live off: o leitor de tela lê a resposta pronta na revisão, não cada pedaço -->
+          <li class="ao-vivo" aria-live="off">
+            <span class="autor">Rascunho do copiloto, ainda em escrita</span>
+            <p>{{ rascunho }}</p>
+          </li>
+        }
         <li class="pensando" role="status">{{ etapaAtual() }}</li>
       } @else if (atendimento.pendente()) {
         <li class="rascunho"><app-decisao /></li>

@@ -30,6 +30,8 @@ export class Conversa {
   ];
   /** O que o copiloto está fazendo agora, a partir do último passo que chegou. */
   protected readonly etapaAtual = computed(() => {
+    const escrevendo = this.atendimento.partes().at(-1);
+    if (escrevendo && !escrevendo.pronta && escrevendo.texto) return 'Copiloto: escrevendo…';
     const ultimo = this.atendimento.passos().at(-1);
     switch (ultimo?.etapa) {
       case 'triagem':
@@ -50,9 +52,10 @@ export class Conversa {
 
   constructor() {
     effect(() => {
-      // rola para o fim quando chega mensagem, passo ou decisão pendente
+      // rola para o fim quando chega mensagem, passo, texto do rascunho ou decisão pendente
       this.atendimento.mensagens();
       this.atendimento.passos();
+      this.atendimento.rascunhoAoVivo();
       this.atendimento.pendente();
       const lista = this.lista()?.nativeElement;
       queueMicrotask(() => lista?.scrollTo({ top: lista.scrollHeight, behavior: 'smooth' }));
