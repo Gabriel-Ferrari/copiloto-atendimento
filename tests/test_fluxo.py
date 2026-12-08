@@ -52,6 +52,27 @@ async def test_acao_recusada_nao_roda(montar, store, ana):
     assert pausa.value["tipo"] == "revisao"
 
 
+async def test_cada_acao_tem_a_propria_decisao(montar, store, ana):
+    duas = AIMessage(
+        "",
+        tool_calls=[
+            {"name": "bloquear_cartao", "args": {"final_cartao": "4821", "motivo": "roubo"}, "id": "c1"},
+            {"name": "abrir_contestacao", "args": {"transacao_id": "t-1002", "motivo": "não reconheço"}, "id": "c2"},
+        ],
+    )
+    grafo = montar([duas, AIMessage("Ana, bloqueei o cartão. A contestação fica para depois.")])
+    entrada = {"messages": [HumanMessage("Roubaram meu cartão e fizeram uma compra")]}
+    await grafo.ainvoke(entrada, config("t6"), context=ana)
+    (pausa,) = (await grafo.aget_state(config("t6"))).interrupts
+    assert [a["name"] for a in pausa.value["action_requests"]] == ["bloquear_cartao", "abrir_contestacao"]
+
+    decisoes = [{"type": "approve"}, {"type": "reject", "message": "Cliente vai conferir a compra antes."}]
+    await grafo.ainvoke(Command(resume={"decisions": decisoes}), config("t6"), context=ana)
+    registro = RegistroDeAcoes(store)
+    assert registro.buscar("c-001", "bloqueio", "4821") is not None
+    assert registro.buscar("c-001", "contestacao", "t-1002") is None
+
+
 async def test_acao_repetida_em_outro_atendimento_nao_duplica(montar, banco, ana):
     roteiro = [chamada("bloquear_cartao", final_cartao="4821", motivo="roubo"), AIMessage("Bloqueado.")]
     grafo = montar(roteiro * 2)

@@ -56,6 +56,17 @@ def _esperando(tipo: str | None):
     return verificar
 
 
+async def _decisoes(atendimento_id: str, corpo: e.DecisoesDeAcoes, deps: Deps) -> list[dict[str, Any]]:
+    """Uma decisão por ação pendente, na mesma ordem: o HumanInTheLoopMiddleware casa as duas listas pela posição."""
+    acoes = (await _pendente(deps, atendimento_id) or {}).get("acoes", [])
+    if len(corpo.decisoes) != len(acoes):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"Há {len(acoes)} ações pendentes: mande uma decisão para cada, na mesma ordem.",
+        )
+    return [d.model_dump(exclude_none=True) for d in corpo.decisoes]
+
+
 def _resumo(cliente: Cliente) -> e.ClienteResumo:
     return e.ClienteResumo(id=cliente.id, nome=cliente.nome, segmento=cliente.segmento)
 
@@ -113,11 +124,10 @@ async def enviar_mensagem(
 @rotas.post("/atendimentos/{atendimento_id}/acoes", response_class=EventSourceResponse)
 async def decidir_acoes(
     atendimento_id: str,
-    corpo: e.DecisoesDeAcoes,
-    contexto: Annotated[Contexto, Depends(_esperando("acoes"))],
+    contexto: Annotated[Contexto, Depends(_esperando("acoes"))],  # antes de _decisoes: 409 vem primeiro
+    decisoes: Annotated[list[dict[str, Any]], Depends(_decisoes)],
     deps: Deps,
 ) -> AsyncIterable[ServerSentEvent]:
-    decisoes = [d.model_dump(exclude_none=True) for d in corpo.decisoes]
     async for evento in executar(deps.grafo, Command(resume={"decisions": decisoes}), contexto, atendimento_id):
         yield evento
 

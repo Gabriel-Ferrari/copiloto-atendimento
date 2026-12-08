@@ -34,6 +34,11 @@ export class Painel {
     return itens;
   });
 
+  /** Ação sensível parada na aprovação: chamada sem resultado enquanto há ações pendentes. */
+  protected aguardando(item: ItemDaTrilha): boolean {
+    return item.etapa === 'ferramenta' && item.resultado === undefined && this.atendimento.pendente()?.tipo === 'acoes';
+  }
+
   protected descrever(args: Record<string, unknown>): string {
     return argumentos(args)
       .map(({ chave, valor }) => `${chave}: ${valor}`)

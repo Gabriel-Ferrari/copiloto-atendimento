@@ -1,8 +1,10 @@
-import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal } from '@angular/core';
 import { AtendimentoService } from '../atendimento.service';
 import { argumentos, rotulo } from '../modelos';
 
 const citacoes = (texto: string) => Array.from(texto.matchAll(/\[([^\]]+)\]/g), (m) => m[1]);
+
+type Escolha = 'approve' | 'reject';
 
 /** O que espera o atendente, dentro da conversa: aprovar ações sensíveis ou revisar o rascunho da resposta. */
 @Component({
@@ -31,7 +33,10 @@ export class Decisao {
   protected readonly fontes = computed(() => [...new Set(citacoes(this.rascunho()))]);
   /** As que a API apontou nos alertas: citadas sem terem vindo da base. */
   protected readonly semBase = computed(() => new Set((this.revisao()?.alertas ?? []).flatMap(citacoes)));
-  protected readonly motivoDaRecusa = signal('');
+  /** Uma escolha e um motivo por ação; recomeçam vazios a cada novo pedido do copiloto. */
+  protected readonly escolhas = linkedSignal<(Escolha | null)[]>(() => (this.acoes()?.acoes ?? []).map(() => null));
+  protected readonly motivos = linkedSignal<string[]>(() => (this.acoes()?.acoes ?? []).map(() => ''));
+  protected readonly faltam = computed(() => this.escolhas().filter((e) => e === null).length);
 
   protected enviarResposta(): void {
     const texto = this.rascunho().trim();
@@ -47,12 +52,28 @@ export class Decisao {
     }
   }
 
-  protected decidir(tipo: 'approve' | 'reject'): void {
-    const quantidade = this.acoes()?.acoes.length ?? 0;
-    const motivo = this.motivoDaRecusa().trim() || 'O atendente recusou a ação.';
+  protected escolher(indice: number, escolha: Escolha): void {
+    this.escolhas.update((todas) => todas.map((e, i) => (i === indice ? escolha : e)));
+  }
+
+  protected mudarMotivo(indice: number, texto: string): void {
+    this.motivos.update((todos) => todos.map((m, i) => (i === indice ? texto : m)));
+  }
+
+  /** Com uma ação só, o botão já decide e envia. */
+  protected decidirUnica(escolha: Escolha): void {
+    this.confirmar([escolha]);
+  }
+
+  /** Uma decisão por ação, na mesma ordem: o HumanInTheLoopMiddleware casa decisão e ação pela posição. */
+  protected confirmar(escolhas = this.escolhas()): void {
+    if (this.atendimento.ocupado() || escolhas.some((e) => e === null)) return;
     this.atendimento.decidirAcoes(
-      Array.from({ length: quantidade }, () => (tipo === 'approve' ? { type: tipo } : { type: tipo, message: motivo })),
+      escolhas.map((type, i) =>
+        type === 'approve'
+          ? { type: 'approve' }
+          : { type: 'reject', message: this.motivos()[i]?.trim() || 'O atendente recusou a ação.' },
+      ),
     );
-    this.motivoDaRecusa.set('');
   }
 }

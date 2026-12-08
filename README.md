@@ -110,7 +110,7 @@ O CI (`.github/workflows/ci.yml`) roda lint, testes e o build do front a cada pu
 Fácil:
 - [x] Alerta para prazo ou valor sem fonte: a resposta pode prometer "7 dias úteis" sem citar a base. Estender
       `guardrails.citacoes_sem_base`.
-- [ ] Decidir cada ação separadamente no painel (aprovar uma, recusar outra).
+- [x] Decidir cada ação separadamente no painel (aprovar uma, recusar outra).
 - [ ] Testes do front (Vitest) para `sse.ts` e `AtendimentoService`.
 - [ ] Mais casos no eval da triagem, incluindo mensagens ambíguas e conversas de vários turnos.
 

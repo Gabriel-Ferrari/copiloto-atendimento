@@ -1,27 +1,38 @@
 """A API de ponta a ponta com dependências falsas: SSE, pendências e validação na borda."""
 
 import json
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 
 import pytest
 from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 from copiloto.api.app import criar_app
 from copiloto.dependencias import Dependencias
 from copiloto.grafo.montagem import montar_grafo
 
-from .conftest import modelo
+from .conftest import chamada, modelo
 
 
 @pytest.fixture
-def cliente_http(store, banco):
-    @asynccontextmanager
-    async def falsas():
-        grafo = montar_grafo(modelo=modelo(), banco=banco, store=store, checkpointer=InMemorySaver())
-        yield Dependencias(grafo=grafo, banco=banco, store=store)
+def abrir_http(store, banco):
+    @contextmanager
+    def abrir(respostas=()):
+        @asynccontextmanager
+        async def falsas():
+            grafo = montar_grafo(modelo=modelo(respostas), banco=banco, store=store, checkpointer=InMemorySaver())
+            yield Dependencias(grafo=grafo, banco=banco, store=store)
 
-    with TestClient(criar_app(falsas)) as http:
+        with TestClient(criar_app(falsas)) as http:
+            yield http
+
+    return abrir
+
+
+@pytest.fixture
+def cliente_http(abrir_http):
+    with abrir_http() as http:
         yield http
 
 
@@ -70,3 +81,18 @@ def test_validacao_na_borda(cliente_http):
     assert cliente_http.post(f"/api/atendimentos/{atendimento}/mensagens", json={"texto": ""}).status_code == 422
     assert cliente_http.post(f"/api/atendimentos/{atendimento}/revisao", json={"acao": "aprovar"}).status_code == 409
     assert cliente_http.get("/api/atendimentos/nao-existe").status_code == 404
+
+
+def test_uma_decisao_por_acao(abrir_http):
+    roteiro = [chamada("bloquear_cartao", final_cartao="4821", motivo="perdi"), AIMessage("Ana, bloqueei o cartão.")]
+    with abrir_http(roteiro) as http:
+        base = f"/api/atendimentos/{http.post('/api/atendimentos', json={'cliente_id': 'c-001'}).json()['id']}"
+        recebidos = eventos(http.post(f"{base}/mensagens", json={"texto": "Perdi meu cartão"}))
+        nome, pendente = recebidos[-2]
+        assert (nome, pendente["tipo"], len(pendente["acoes"])) == ("pendente", "acoes", 1)
+
+        duas = {"decisoes": [{"type": "approve"}, {"type": "reject"}]}
+        assert http.post(f"{base}/acoes", json=duas).status_code == 422  # uma ação, duas decisões
+
+        aprovado = eventos(http.post(f"{base}/acoes", json={"decisoes": [{"type": "approve"}]}))
+        assert aprovado[-2][1]["tipo"] == "revisao"

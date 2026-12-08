@@ -37,6 +37,54 @@ h3 {
   background: var(--superficie);
 }
 
+.acao.aprovada {
+  border-color: var(--banco);
+}
+
+.acao.recusada {
+  border-color: var(--perigo);
+}
+
+.acao-topo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.escolha {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.escolha button {
+  padding: 0.2rem 0.65rem;
+  font-size: 0.8125rem;
+}
+
+.escolha .recusar[aria-pressed='true'] {
+  border-color: var(--perigo);
+  background: #fdecea;
+  color: var(--perigo);
+}
+
+.escolha .aprovar[aria-pressed='true'] {
+  border-color: var(--banco);
+  background: var(--banco);
+  color: #fff;
+}
+
+.acao label {
+  display: block;
+  margin-top: 0.625rem;
+}
+
+.acao input {
+  width: 100%;
+  margin-top: 0.25rem;
+}
+
 dl {
   display: grid;
   grid-template-columns: auto 1fr;
