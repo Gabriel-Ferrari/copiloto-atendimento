@@ -54,6 +54,9 @@
         <li class="vazio">Aparece aqui quando o cliente escrever.</li>
       }
     </ol>
+    @if (consumo(); as consumo) {
+      <p class="consumo">Uso do modelo neste atendimento: {{ consumo }}.</p>
+    }
   </section>
 
   @if (atendimento.memoria(); as memoria) {

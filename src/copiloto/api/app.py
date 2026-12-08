@@ -12,6 +12,7 @@ from langgraph.types import Command
 
 from copiloto.api import esquemas as e
 from copiloto.api.eventos import config_do, executar, pendencia
+from copiloto.consumo import consumo_do_atendimento
 from copiloto.dependencias import Dependencias, abrir_dependencias
 from copiloto.dominio import Cliente, ClienteNaoEncontrado, Contexto
 from copiloto.guardrails import mascarar
@@ -108,6 +109,7 @@ async def ver_atendimento(atendimento_id: str, contexto: Sessao, deps: Deps) -> 
         cliente=_resumo(deps.banco.buscar_cliente(contexto.cliente_id)),
         mensagens=mensagens,
         pendente=pendencia(estado),
+        consumo=await consumo_do_atendimento(deps.store, atendimento_id),
     )
 
 

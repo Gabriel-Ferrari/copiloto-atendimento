@@ -96,3 +96,23 @@ def test_uma_decisao_por_acao(abrir_http):
 
         aprovado = eventos(http.post(f"{base}/acoes", json={"decisoes": [{"type": "approve"}]}))
         assert aprovado[-2][1]["tipo"] == "revisao"
+
+
+def test_consumo_somado_por_atendimento(abrir_http):
+    uso = {"input_tokens": 1000, "output_tokens": 100, "total_tokens": 1100}
+    respostas = [
+        AIMessage(texto, usage_metadata=uso, response_metadata={"model_name": "gemini-3.5-flash-lite"})
+        for texto in ("Ana, bloqueio agora?", "Ana, vou ver o Pix.")
+    ]
+    with abrir_http(respostas) as http:
+        atendimento = http.post("/api/atendimentos", json={"cliente_id": "c-001"}).json()["id"]
+        base = f"/api/atendimentos/{atendimento}"
+        primeira = dict(eventos(http.post(f"{base}/mensagens", json={"texto": "Perdi meu cartão"})))
+        assert primeira["consumo"] == {"tokens_entrada": 1000, "tokens_saida": 100, "custo_usd": pytest.approx(0.00055)}
+
+        revisao = eventos(http.post(f"{base}/revisao", json={"acao": "aprovar"}))
+        assert "consumo" not in dict(revisao)  # aprovar não chama o modelo
+
+        http.post(f"{base}/mensagens", json={"texto": "Fiz um Pix errado"})
+        consumo = http.get(base).json()["consumo"]
+        assert consumo == {"tokens_entrada": 2000, "tokens_saida": 200, "custo_usd": pytest.approx(0.0011)}

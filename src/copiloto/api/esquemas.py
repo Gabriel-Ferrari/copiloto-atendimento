@@ -29,11 +29,18 @@ class MensagemDaConversa(BaseModel):
     texto: str
 
 
+class Consumo(BaseModel):
+    tokens_entrada: int
+    tokens_saida: int
+    custo_usd: float | None  # estimado pela tabela de preços; None se algum modelo não estiver nela
+
+
 class Atendimento(BaseModel):
     id: str
     cliente: ClienteResumo
     mensagens: list[MensagemDaConversa]
     pendente: dict[str, Any] | None
+    consumo: Consumo | None
 
 
 class DecisaoDeRevisao(BaseModel):

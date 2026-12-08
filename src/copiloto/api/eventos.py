@@ -1,7 +1,7 @@
 """Traduz a execução do grafo em eventos SSE para o front.
 
 Eventos: `mensagem` (entrou na conversa), `passo` (o que o copiloto está fazendo), `pendente`
-(espera decisão do atendente), `erro` e `fim`.
+(espera decisão do atendente), `consumo` (tokens e custo do atendimento até aqui), `erro` e `fim`.
 """
 
 import logging
@@ -9,10 +9,12 @@ from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 from fastapi.sse import ServerSentEvent
+from langchain_core.callbacks import UsageMetadataCallbackHandler
 from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import StateSnapshot
 
+from copiloto.consumo import somar_consumo
 from copiloto.dominio import Contexto
 
 log = logging.getLogger(__name__)
@@ -39,7 +41,14 @@ def pendencia(estado: StateSnapshot) -> dict[str, Any] | None:
 async def executar(
     grafo: CompiledStateGraph, entrada: Any, contexto: Contexto, atendimento_id: str
 ) -> AsyncIterator[ServerSentEvent]:
-    config = config_do(atendimento_id)
+    uso = UsageMetadataCallbackHandler()  # herdado por todas as chamadas ao modelo, inclusive nos subgrafos
+    config = {
+        **config_do(atendimento_id),
+        "callbacks": [uso],
+        "run_name": "atendimento",
+        # o thread_id já vai para os metadados: o LangSmith junta as execuções do mesmo atendimento numa thread
+        "metadata": {"cliente_id": contexto.cliente_id, "atendente_id": contexto.atendente_id},
+    }
     try:
         async for caminho, atualizacao in grafo.astream(
             entrada, config, context=contexto, stream_mode="updates", subgraphs=True
@@ -54,6 +63,13 @@ async def executar(
         yield ServerSentEvent(
             data={"mensagem": "O copiloto falhou nesta etapa. Tente de novo em instantes."}, event="erro"
         )
+    if uso.usage_metadata:  # também quando falhou: o que foi gasto conta
+        try:
+            consumo = await somar_consumo(grafo.store, atendimento_id, uso.usage_metadata)
+            log.info("Consumo do atendimento %s: %s", atendimento_id, consumo)
+            yield ServerSentEvent(data=consumo, event="consumo")
+        except Exception:
+            log.exception("Falha ao somar o consumo do atendimento %s", atendimento_id)
     yield ServerSentEvent(data={}, event="fim")
 
 

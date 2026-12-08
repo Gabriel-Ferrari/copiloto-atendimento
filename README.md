@@ -28,6 +28,9 @@ Banco, clientes e normas são **fictícios** (`src/copiloto/dados/`).
   - um prazo ou valor que não veio de nenhuma consulta também ("7 dias úteis" quando a norma diz "até 7 dias").
 - **Resiliência e custo:** retentativa nos nós e no modelo para 429/500, limite de chamadas por execução e
   degradação elegante (sem memória, o atendimento segue).
+- **Custo e tracing:** cada atendimento soma os tokens do modelo e o custo estimado pela tabela de preços
+  (`consumo.py`), que aparecem no painel e em `GET /api/atendimentos/{id}`. Com `LANGSMITH_*` no `.env`, cada
+  execução vira um trace no LangSmith, agrupado por atendimento e filtrável por cliente e atendente.
 - **Passo a passo ao vivo:** a API responde em SSE, e o front mostra triagem, ferramentas e resultados conforme acontecem.
 
 ## Arquitetura
@@ -118,7 +121,7 @@ Médio:
 - [ ] Streaming de tokens da sugestão (`stream_mode="messages"`), para o texto aparecer enquanto o modelo escreve.
 - [ ] Decisão `edit` na aprovação: o atendente corrige os argumentos antes de a ação rodar.
 - [ ] Avaliar a fundamentação das respostas com LLM-as-judge, usando os descartes e as edições como base.
-- [ ] Tracing e custo por atendimento (LangSmith ou OpenTelemetry).
+- [x] Tracing e custo por atendimento (LangSmith ou OpenTelemetry).
 - [ ] Autenticação: `atendente_id` vindo do token, não do corpo da requisição.
 - [ ] Memória: consolidar fatos repetidos ou contraditórios e permitir que o atendente apague um fato (LGPD).
 

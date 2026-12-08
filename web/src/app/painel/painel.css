@@ -183,3 +183,9 @@ pre {
   font-family: inherit;
   font-variant-numeric: tabular-nums;
 }
+
+.consumo {
+  margin: 0.75rem 0 0;
+  color: var(--tinta-suave);
+  font-size: 0.8125rem;
+}

@@ -3,6 +3,7 @@ import { computed, inject, Injectable, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import {
   ClienteResumo,
+  Consumo,
   DecisaoDeAcao,
   MemoriaDoCliente,
   MensagemDaConversa,
@@ -23,6 +24,7 @@ export class AtendimentoService {
   readonly passos = signal<Passo[]>([]);
   readonly pendente = signal<Pendencia | null>(null);
   readonly memoria = signal<MemoriaDoCliente | null>(null);
+  readonly consumo = signal<Consumo | null>(null);
   readonly ocupado = signal(false);
   readonly erro = signal<string | null>(null);
   readonly podeEnviar = computed(() => !!this.atendimentoId() && !this.ocupado() && !this.pendente());
@@ -47,6 +49,7 @@ export class AtendimentoService {
       this.mensagens.set([]);
       this.passos.set([]);
       this.pendente.set(null);
+      this.consumo.set(null);
       await this.atualizarMemoria();
     } catch {
       this.erro.set('Não deu para abrir o atendimento. Confira se a API está rodando e tente de novo.');
@@ -63,6 +66,7 @@ export class AtendimentoService {
     this.passos.set([]);
     this.pendente.set(null);
     this.memoria.set(null);
+    this.consumo.set(null);
     this.erro.set(null);
   }
 
@@ -90,6 +94,7 @@ export class AtendimentoService {
         if (evento === 'mensagem') this.mensagens.update((m) => [...m, dados as MensagemDaConversa]);
         else if (evento === 'passo') this.passos.update((p) => [...p, dados as Passo]);
         else if (evento === 'pendente') this.pendente.set(dados as Pendencia);
+        else if (evento === 'consumo') this.consumo.set(dados as Consumo);
         else if (evento === 'erro') this.erro.set((dados as { mensagem: string }).mensagem);
       }
     } catch (e) {

@@ -39,6 +39,12 @@ export interface PendenciaDeAcoes {
 
 export type Pendencia = PendenciaDeRevisao | PendenciaDeAcoes;
 
+export interface Consumo {
+  tokens_entrada: number;
+  tokens_saida: number;
+  custo_usd: number | null;
+}
+
 export interface MemoriaDoCliente {
   fatos: string[];
   acoes: Record<string, string>[];

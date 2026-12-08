@@ -34,6 +34,16 @@ export class Painel {
     return itens;
   });
 
+  /** Tokens do atendimento inteiro e o custo pelo preço da API paga (o nível gratuito não cobra). */
+  protected readonly consumo = computed(() => {
+    const c = this.atendimento.consumo();
+    if (!c) return null;
+    const tokens = `${(c.tokens_entrada + c.tokens_saida).toLocaleString('pt-BR')} tokens`;
+    if (c.custo_usd === null) return tokens;
+    const custo = c.custo_usd.toLocaleString('pt-BR', { maximumSignificantDigits: 2 });
+    return `${tokens}, cerca de US$ ${custo} pelo preço da API paga`;
+  });
+
   /** Ação sensível parada na aprovação: chamada sem resultado enquanto há ações pendentes. */
   protected aguardando(item: ItemDaTrilha): boolean {
     return item.etapa === 'ferramenta' && item.resultado === undefined && this.atendimento.pendente()?.tipo === 'acoes';
