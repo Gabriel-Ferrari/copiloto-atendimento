@@ -1,262 +1,550 @@
 # Copiloto de atendimento bancário
 
-Agentes de IA que ajudam um **atendente humano** de banco: leem a mensagem do cliente, consultam os dados e as
-normas, propõem ações e escrevem a resposta. **Nada chega ao cliente nem muda na conta sem o atendente aprovar.**
+Agentes em LangGraph preparam a resposta para o atendente de um banco. O atendente revisa, e nada chega ao cliente
+nem muda na conta sem a aprovação dele.
 
-Banco, clientes e normas são **fictícios** (`src/copiloto/dados/`). Na tela inicial dá para criar outros clientes;
-eles ficam na memória da API até ela reiniciar.
+**Demo:** https://d1tw96bgkufe71.cloudfront.net. Banco, clientes e normas são fictícios. Cada visitante tem a sua
+cópia dos clientes, e há um teto diário de mensagens.
 
-![Tela do atendimento: conversa à esquerda, passos do copiloto e memória do cliente à direita](docs/tela-atendimento.jpg)
+![Tela do atendimento: a conversa com o rascunho do copiloto à esquerda; à direita, os passos que levaram à resposta e o que o copiloto lembra do cliente](docs/tela-atendimento.jpg)
 
-## O que ele faz
+Python 3.12 · uv · LangGraph 1.2 · LangChain 1.5 · FastAPI com SSE · Angular 22 · Postgres com pgvector ·
+Amazon Nova 2 Lite no Bedrock, com o Gemini de reserva · SNS, SQS e Redis · AWS CDK
 
-- **Triagem mista:** regras fixas resolvem o óbvio sem gastar chamada (golpe, cartão roubado, Pix). O modelo,
-  com saída estruturada, classifica o resto e aponta todos os assuntos da mensagem.
-- **Assuntos em paralelo, resposta numa voz só:** com mais de um assunto ("limite do Pix e meus cartões"), os
-  especialistas trabalham ao mesmo tempo, cada um só no seu. Quando um precisa do resultado de outro ("cancela o Pix
-  agendado e me diz como fica meu saldo"), a triagem diz que conta espera Pix, e os assuntos rodam em ondas: o Pix
-  primeiro, e a conta depois, já sabendo o que foi feito. Uma aprovação pendente na primeira onda segura a segunda.
-  O `juntar` roda uma vez, depois da última onda, e redige uma mensagem só, com uma saudação e sem citar
-  especialistas, sem consultar nada; os alertas conferem o texto final contra tudo o que foi consultado. Se a
-  redação falhar, seguem as respostas de cada assunto. Se dois pedem aprovação ao mesmo tempo, as ações chegam
-  juntas ao atendente, e cada decisão volta para o especialista certo.
-- **Especialistas:** um agente por assunto (cartões, Pix, conta), cada um com as próprias ferramentas. Para criar um
-  novo, basta um item em `especialistas_do_banco`: a triagem e o grafo se ajustam sozinhos.
-- **Humano no controle, em dois pontos:**
-  - ações sensíveis (bloquear cartão, contestar compra, pedir devolução de Pix) pausam para aprovação;
-  - toda resposta passa pela revisão do atendente: aprovar, editar ou descartar. O descarte vira dado de avaliação.
-- **Memória curta:** a conversa de cada atendimento, no checkpointer.
-- **Memória longa:**
-  - fatos do cliente, com busca por significado, injetados no prompt. Antes de guardar um fato, o modelo compara com
-    os guardados mais próximos e ignora a repetição ou substitui o que mudou ("prefere WhatsApp" no lugar de "prefere e-mail");
-  - o atendente apaga um fato pelo painel, a pedido do cliente (LGPD). O texto ainda pode estar no histórico da
-    conversa em que foi dito;
-  - base de conhecimento (normas e FAQ) com busca por significado e fonte citada;
-  - registro de ações, que impede repetir uma ação em outro atendimento.
-- **Guardrails:**
-  - CPF e número de cartão são mascarados antes de chegar ao modelo ou ao histórico;
-  - as ferramentas leem o cliente da sessão, nunca do modelo;
-  - uma fonte citada que não veio da base aparece como alerta para o atendente;
-  - um prazo ou valor que não veio de nenhuma consulta também ("7 dias úteis" quando a norma diz "até 7 dias").
-- **Visitante ou login com o Google, sem senha própria:** sem entrar, cada navegador é um visitante (um ID aleatório
-  guardado nele) e vê só os próprios atendimentos. O "Entrar" do topo leva ao botão do Google. Com ele, o front manda o token de identidade, e a API confere assinatura, validade e se ele foi emitido para
-  este app. O atendente vem do token, nunca do corpo da requisição, e cada um só vê os atendimentos que abriu (o de
-  outro responde 404). Sem `GOOGLE_CLIENT_ID`, o "Entrar" não aparece.
-- **Resiliência e custo:** fila de modelos: quando um falha (cota do dia esgotada, alta demanda), o próximo
-  responde. Primeiro o Amazon Nova pelo Bedrock, depois os do nível gratuito do Gemini e, por último, o Claude
-  Haiku 5.5 (pago). Há também retentativa nos nós e no modelo para 429/500, limite de chamadas por execução,
-  teto diário de mensagens (`TETO_DIARIO_*`) e degradação elegante (sem memória, o atendimento segue).
-- **Custo e tracing:** cada atendimento soma os tokens do modelo e o custo estimado pela tabela de preços
-  (`consumo.py`), que aparecem no painel e em `GET /api/atendimentos/{id}`. Com `LANGSMITH_*` no `.env`, cada
-  execução vira um trace no LangSmith, agrupado por atendimento e filtrável por cliente e atendente.
-- **Passo a passo ao vivo:** a API responde em SSE, e o front mostra triagem, ferramentas e resultados conforme
-  acontecem. O rascunho aparece enquanto o modelo escreve (`stream_mode="messages"`); a versão que vale, já com os
-  alertas, chega na revisão.
+## Sumário
 
-## Arquitetura
+- [O problema e a solução](#o-problema-e-a-solução)
+- [Como funciona](#como-funciona)
+- [Destaques de engenharia](#destaques-de-engenharia)
+- [Arquitetura na AWS](#arquitetura-na-aws)
+- [Qualidade](#qualidade)
+- [Como rodar](#como-rodar)
+- [Limitações conhecidas](#limitações-conhecidas)
+- [Próximos passos](#próximos-passos)
+- [Estrutura de pastas](#estrutura-de-pastas)
+- [Referências](#referências)
+
+## O problema e a solução
+
+No atendimento de um banco, uma mensagem pode misturar assuntos ("pede a devolução do Pix de 1500 e me diz como fica
+meu saldo"). Responder exige consultar sistemas e normas. Às vezes exige uma ação que mexe na conta.
+
+Um chatbot que responde sozinho erra com custo alto: promete um prazo que a norma não dá, cita uma regra que não
+existe, bloqueia o cartão errado. Um atendente sozinho perde tempo entre telas e redige tudo do zero.
+
+Este projeto é um copiloto, não um robô autônomo:
+
+- o copiloto divide a mensagem em assuntos, consulta os dados e as normas, propõe ações e redige uma resposta só;
+- uma ação sensível (bloquear cartão, contestar compra, pedir a devolução de um Pix pelo MED) pausa até o atendente
+  aprovar, corrigir os dados ou recusar;
+- toda resposta passa pela revisão do atendente: aprovar, editar ou descartar. A decisão vira dado de avaliação;
+- alertas automáticos apontam o que conferir: fonte que não veio da base, prazo ou valor sem fonte, pedido de senha
+  ou código.
+
+O trade-off é explícito. O atendente gasta alguns segundos revisando. Em troca, nenhum erro do modelo chega ao
+cliente sem passar por uma pessoa.
+
+## Como funciona
+
+### Visão geral
 
 ```mermaid
 flowchart LR
-    A([Mensagem do cliente]) --> M[Mascarar CPF/cartão]
-    M --> T{Triagem<br/>regras + modelo<br/>assuntos e quem espera quem}
-    T --> D{Despacho em ondas<br/>quem não espera ninguém<br/>roda em paralelo}
-    D --> C[Cartões]
-    D --> P[Pix]
-    D --> K[Conta]
-    T --> S[Segurança<br/>resposta fixa]
-    T --> F[Fora do escopo<br/>resposta fixa]
-    T --> B[Boas-vindas<br/>resposta fixa]
-    C & P & K -. ação sensível .-> H[[Atendente aprova a ação]]
-    C & P & K -- fim da onda --> D
-    D -- sem próxima onda --> J[Redigir uma resposta só<br/>na ordem da triagem]
-    J --> R
-    S & F & B --> R[[Atendente revisa a resposta]]
-    R --> E([Resposta ao cliente])
+    atendente([Atendente]) --> front["Front Angular 22<br/>conversa, passos ao vivo e decisões"]
+    front -- "REST e SSE" --> api["API FastAPI<br/>mascara CPF e cartão, confere o teto diário"]
+    api --> grafo{{"Grafo LangGraph<br/>triagem, especialistas, juntar e revisão"}}
+    grafo --> modelos["Modelos<br/>Nova 2 Lite no Bedrock<br/>Gemini de reserva"]
+    grafo --> ferramentas["Ferramentas<br/>banco fictício, normas e memória do cliente"]
+    grafo <--> pg[("Postgres com pgvector<br/>checkpointer e store")]
+    grafo -. "modo com filas" .-> filas["SNS, SQS, worker e Redis"]
 ```
 
-Os nós do grafo, o laço dentro de cada especialista e uma conversa inteira estão em [docs/grafo.md](docs/grafo.md).
-Os especialistas em workers atrás de filas (SNS, SQS e Redis) estão em [docs/filas.md](docs/filas.md).
+O caminho de uma mensagem:
 
-| Camada | Pasta | Papel |
-|---|---|---|
-| Domínio | `dominio.py` | Modelos, `Contexto` da sessão e o contrato `Banco` (Protocol) |
-| Dados | `dados/` | Banco fictício (JSON; no Postgres, `BancoPostgres`, dividido entre API e workers) e a base de conhecimento em Markdown |
-| Memória | `memoria/` | Checkpointer/store (memória ou Postgres), fatos do cliente, registro de ações, conhecimento |
-| Ferramentas | `ferramentas/` | Uma fábrica por domínio; dependem só de `Banco` e `RegistroDeAcoes` |
-| Agentes | `agentes/` | Prompts, especialistas (`create_agent` + middlewares) e a triagem |
-| Grafo | `grafo/` | Estado, nós e montagem do `StateGraph` |
-| API | `api/` | FastAPI: rotas, esquemas validados e tradução do grafo em eventos SSE |
-| Composição | `dependencias.py` | Único lugar que escolhe as implementações concretas |
-| Front | `web/` | Angular 22 (signals, zoneless, OnPush), SSE por `fetch` |
+1. A API mascara CPF e número de cartão. O modelo e o histórico nunca veem o dado completo.
+2. A **triagem** decide os assuntos. Regras fixas resolvem o óbvio sem chamar o modelo (perda de cartão, Pix,
+   golpe, só um "oi"). O resto vai para o modelo, com saída estruturada. Ele devolve um ou mais assuntos e quem
+   espera o resultado de quem.
+3. O **despachar** manda os assuntos em ondas, com `Send`. Os independentes rodam em paralelo. O dependente roda na
+   onda seguinte, com a resposta do anterior no pedido.
+4. Cada **especialista** (cartões, Pix, conta) é um agente do `create_agent`, com as próprias ferramentas. Ele lê a
+   memória do cliente, consulta o banco e a base de normas, e pausa antes de uma ação sensível.
+5. O **juntar** redige uma resposta só, numa voz só, e roda os guardrails no texto final.
+6. A **revisão** pausa o grafo (`interrupt`) até o atendente decidir.
 
-**Stack:** Python 3.12, LangGraph 1.2, LangChain 1.5, Amazon Nova 2 Lite no Bedrock, Gemini como reserva
-e juiz (`gemini-3.5-flash-lite`, `gemini-3.8-flash` e `gemini-embedding-001`), FastAPI, Postgres com pgvector,
-Angular 22 e uv. Na AWS: CDK, ECS Fargate, RDS, CloudFront, Secrets Manager e CloudWatch.
+A API transmite tudo por SSE: a triagem, cada ferramenta e resultado, o rascunho enquanto o modelo escreve, as
+pendências e o consumo.
 
-## Como rodar
-
-Pré-requisitos: [uv](https://docs.astral.sh/uv/), Node 22+, Docker (opcional) e uma
-[chave do Gemini](https://aistudio.google.com/apikey).
-
-```bash
-cp .env.example .env              # preencha GOOGLE_API_KEY
-docker compose up -d --wait       # opcional: Postgres; sem ele, tudo em memória
-uv sync
-uv run copiloto                   # API em http://127.0.0.1:8000 (docs em /docs)
-```
-
-Em outro terminal:
-
-```bash
-cd web && npm install && npm start   # http://localhost:4200
-```
-
-Ou tudo de uma vez: `make` sobe o Postgres, a API e o front num terminal só (Ctrl+C para). `make help` lista os
-outros atalhos: `check` (o que o CI roda), `juiz`, `segredo`, `deploy`, `deploy-google` e `destroy`.
-
-Para usar o Postgres, descomente `DATABASE_URL` no `.env`. Sem ela, a memória some ao reiniciar.
-
-Especialistas em workers, como na AWS: `make filas` sobe o emulador do SNS e do SQS (moto) e o Redis, `make worker`
-roda os especialistas, e a API sobe com `ESPECIALISTAS_REMOTOS=true make api`. Detalhes em [docs/filas.md](docs/filas.md).
-
-O modelo principal é o Amazon Nova 2 Lite pelo Bedrock, com as credenciais do `aws login`. Sem AWS, ele falha e o
-Gemini responde; para pular o Bedrock, use `MODELO` no `.env`. Com `ANTHROPIC_API_KEY`, o Claude direto entra no fim
-da fila. A ordem fica em `MODELOS_RESERVA` (veja o `.env.example`).
-
-Sem login, cada navegador é um visitante, com os próprios atendimentos. Para ligar o login opcional com o Google:
-1. No [Google Cloud Console](https://console.cloud.google.com/auth/clients), crie um ID do cliente OAuth do tipo
-   "Aplicativo da Web", com `http://localhost:4200` e `http://localhost` nas origens JavaScript autorizadas.
-   Com o app em modo de teste, inclua as contas que vão entrar como usuários de teste.
-2. Ponha o ID em `GOOGLE_CLIENT_ID` no `.env` e reinicie a API.
-
-## Na AWS
+### O grafo
 
 ```mermaid
-flowchart LR
-    U([Atendente]) -- HTTPS --> CF[CloudFront]
-    CF -- "/*" --> S3[(S3<br/>front Angular)]
-    CF -- "/api/* (VPC origin)" --> ALB[ALB interno]
-    ALB --> ECS[ECS Fargate<br/>API FastAPI]
-    ECS --> RDS[(RDS Postgres<br/>pgvector)]
-    ECS --> BR[Bedrock<br/>Amazon Nova 2 Lite]
-    ECS -. reserva .-> G[Gemini]
-    SM[Secrets Manager] -. chaves e senha do banco .-> ECS
-    ECS -. logs e métricas .-> CW[CloudWatch<br/>painel Copiloto]
+flowchart TD
+    inicio(["Mensagem do cliente<br/>CPF e cartão já mascarados"]) --> triagem
+    triagem{{"triagem<br/>regras primeiro, depois o modelo<br/>assuntos e quem espera quem"}}
+    triagem -.-> despachar
+    triagem -.-> fixas["seguranca, fora_escopo ou boas_vindas<br/>resposta fixa, sem modelo"]
+    despachar{{"despachar<br/>um Send para cada assunto livre<br/>uma onda por vez"}}
+    subgraph especialistas ["Especialistas: agentes com ferramentas"]
+        cartoes[cartoes]
+        pix[pix]
+        conta[conta]
+    end
+    despachar -.-> cartoes & pix & conta
+    cartoes & pix & conta -- "fim da onda" --> despachar
+    cartoes & pix & conta -. "ação sensível" .-> acao[["interrupt dentro do agente<br/>o atendente aprova, corrige ou recusa"]]
+    despachar -. "sem próxima onda" .-> juntar["juntar<br/>uma resposta, numa voz só<br/>guardrails no texto final"]
+    juntar --> revisao
+    fixas --> revisao
+    revisao[["revisao<br/>interrupt: o atendente aprova, edita ou descarta"]]
+    revisao --> fim(["Resposta ao cliente<br/>a decisão vira feedback no store"])
 ```
 
-A infraestrutura fica em `infra/` (CDK em TypeScript) e sobe numa stack só, `Copiloto`:
-- **Rede:** VPC sem NAT Gateway, o item mais caro de uma VPC. As tarefas do Fargate ficam na subnet pública, com
-  IP público, para chegar ao Bedrock, ao Gemini e ao ECR. Banco e load balancer ficam na privada, sem rota para a
-  internet.
-- **Entrada:** o CloudFront entrega o front (bucket privado, com Origin Access Control) e a API em `/api/*`. Um
-  endereço só, em HTTPS, que o login do Google exige. O ALB é interno: o CloudFront chega nele por um VPC origin.
-- **Segredos:** a senha do banco é gerada pelo RDS no Secrets Manager. As chaves do Gemini e do Tavily ficam num
-  segredo criado à mão, fora da stack: o valor nunca passa pelo CloudFormation, e o destroy não o apaga.
-- **Modelo:** a role da tarefa só pode chamar o Amazon Nova 2 Lite, pelo perfil global do Bedrock. Os modelos da
-  Anthropic no Bedrock passam pelo AWS Marketplace, que o plano Free da AWS não libera.
-- **Quem usa:** o link é aberto. Cada navegador é um visitante, com os próprios atendimentos; o login do Google é
-  opcional e leva os atendimentos para qualquer navegador. Um teto diário (200 mensagens para todos os visitantes
-  juntos, 30 por pessoa) impede que o link público gaste os créditos sem limite.
-- **Painel:** o dashboard `Copiloto` no CloudWatch mostra pedidos e erros da API; chamadas, limites, tokens e
-  latência do Bedrock; CPU e memória da tarefa; o banco; e os avisos dos logs.
+Linha tracejada é decisão em tempo de execução. Caixa dupla é pausa esperando o atendente. Os nós, o laço dentro de
+cada especialista e uma conversa inteira estão em [docs/grafo.md](docs/grafo.md).
 
-Custo: RDS, Fargate e o ALB cobram por hora (perto de US$ 1 por dia, juntos). Destrua quando não estiver usando.
+### Uma mensagem com dois assuntos, pela fila e com aprovação
 
-Pré-requisitos: AWS CLI v2 com `aws login`, Docker e a conta com o bootstrap do CDK (`npx cdk bootstrap`, uma vez
-por conta e Região).
+No modo com filas (o da demo), os especialistas rodam num worker separado. A mensagem abaixo tem dois assuntos, e a
+conta espera o Pix. O Pix pede uma ação sensível no meio.
 
-1. Crie o segredo com as chaves do `.env`, uma vez só (o comando lê o arquivo, sem mostrar as chaves):
-   ```bash
-   uv run python -c "import json; from dotenv import dotenv_values as v; e = v('.env'); print(json.dumps({'GOOGLE_API_KEY': e.get('GOOGLE_API_KEY') or e['GEMINI_API_KEY'], 'TAVILY_API_KEY': e.get('TAVILY_API_KEY') or ''}))" \
-     | aws secretsmanager create-secret --name copiloto/chaves --secret-string file:///dev/stdin
-   ```
-2. Gere o front e publique (uns 20 minutos na primeira vez, por causa do RDS e do CloudFront):
-   ```bash
-   cd web && npx ng build && cd ../infra && npm ci
-   npx cdk deploy                       # só visitantes
-   npx cdk deploy -c googleClientId=$(grep ^GOOGLE_CLIENT_ID ../.env | cut -d= -f2)   # com o login do Google
-   ```
-3. Com o login do Google, cadastre o `Endereco` que o deploy mostra nas origens JavaScript autorizadas do OAuth
-   Client. Para qualquer conta Google entrar, publique o app na tela de consentimento (os escopos básicos não pedem
-   verificação); em modo de teste, só entram os usuários de teste.
-4. Para apagar tudo (o segredo das chaves fica): `npx cdk destroy`.
-
-## Testes e avaliação
-
-```bash
-uv run pytest                          # fluxo do grafo, API e guardrails, com modelo falso (sem chave, sem custo)
-uv run ruff check . && uv run ruff format --check .
-uv run python evals/avaliar_triagem.py # triagem contra 39 casos de referência, com o modelo de verdade
-uv run python evals/avaliar_respostas.py # outro modelo julga a fundamentação das respostas revisadas
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Atendente
+    participant API as API e grafo
+    participant F as SNS e SQS
+    participant W as Worker
+    participant R as Redis
+    A->>API: POST /mensagens "pede a devolução do Pix de 1500 e me diz como fica meu saldo"
+    Note over API: triagem: pix e conta, e conta espera pix
+    API-->>A: SSE passo da triagem
+    API->>R: SUBSCRIBE no canal da correlação do pix, passo 0
+    API->>F: Publish com assunto=pix
+    F->>W: fila copiloto-pix, long polling
+    Note over W: agente do Pix: ultimos_pix e o pedido de solicitar_devolucao_med
+    W->>R: SET e PUBLISH da pausa
+    W->>F: DeleteMessage
+    R-->>API: pausa
+    Note over API: interrupt: o checkpointer guarda o estado no Postgres
+    API-->>A: SSE pendente: ação para aprovar
+    A->>API: POST /acoes approve
+    API->>R: GET do passo 0 devolve a pausa guardada, sem passar pela fila
+    API->>F: Publish com assunto=pix, passo 1 e a decisão
+    F->>W: fila copiloto-pix
+    Note over W: o agente retoma, o MED roda e o registro de ações guarda o protocolo
+    W->>R: SET e PUBLISH da parte do pix
+    R-->>API: parte do pix
+    API->>F: segunda onda: assunto=conta, com a resposta do pix
+    F->>W: fila copiloto-conta
+    Note over W: agente da conta: consultar_saldo, sabendo que a devolução foi pedida
+    W->>R: SET e PUBLISH da parte da conta
+    R-->>API: parte da conta
+    Note over API: juntar: redação e guardrails, depois o interrupt da revisão
+    API-->>A: SSE rascunho e pendente: revisão
+    A->>API: POST /revisao aprovar ou editar
+    API-->>A: SSE mensagem enviada ao cliente
 ```
 
-O `avaliar_respostas.py` usa como base as revisões guardadas no Postgres. Cada uma tem a pergunta, a sugestão, o que
-os especialistas consultaram e o que o atendente fez com a sugestão. O juiz (por padrão o Gemini 3.8 Flash, de outra
-família que o copiloto) diz se cada afirmação da sugestão se apoia nas consultas, e o relatório cruza o veredito com
-aprovar, editar e descartar. A concordância é um sinal aproximado: uma edição pode ser só de tom.
+Os detalhes do transporte estão em [docs/filas.md](docs/filas.md).
 
-O CI (`.github/workflows/ci.yml`) roda lint, testes, o build do front e o synth da infraestrutura a cada push.
-O `tests/test_infra.py` confere o template gerado: banco e load balancer fora da internet, chaves só no Secrets
-Manager, IAM do Bedrock restrito ao modelo, API sem cache no CloudFront.
+### Memória
 
-## Decisões
+- **Curta:** a conversa de cada atendimento fica no checkpointer, com `thread_id` igual ao id do atendimento. A
+  conversa guarda só as mensagens do cliente e as respostas enviadas. O raciocínio e as ferramentas ficam no
+  subgrafo de cada especialista.
+- **Longa:** fica no store do LangGraph, no Postgres com pgvector:
+  - fatos do cliente, com busca por significado, injetados no prompt. Antes de guardar um fato, o modelo compara
+    com os 5 guardados mais próximos e decide: ignorar a repetição, substituir o que mudou ou guardar à parte;
+  - o atendente apaga um fato pelo painel, a pedido do cliente (LGPD);
+  - normas e FAQ do banco, um trecho por seção dos arquivos em `src/copiloto/dados/conhecimento/`, com a fonte para
+    citar;
+  - registro de ações, com filtro exato, que impede repetir uma ação;
+  - as revisões do atendente, que alimentam o LLM-as-judge.
+
+### API
+
+| Rota | O que faz |
+|---|---|
+| `GET /api/saude` | health check do load balancer, sem tocar no modelo nem no banco |
+| `GET /api/login`, `GET /api/eu` | se o login do Google está ligado, e quem é o atendente |
+| `GET` e `POST /api/clientes` | lista e cria clientes fictícios |
+| `GET /api/clientes/{id}/memoria` | fatos guardados e ações registradas do cliente |
+| `DELETE /api/clientes/{id}/memoria/{chave}` | apaga um fato (LGPD) |
+| `POST /api/atendimentos`, `GET /api/atendimentos/{id}` | abre um atendimento e mostra conversa, pendência e consumo |
+| `POST /api/atendimentos/{id}/mensagens` | nova mensagem do cliente (SSE) |
+| `POST /api/atendimentos/{id}/acoes` | decisões sobre as ações sensíveis, uma por ação (SSE) |
+| `POST /api/atendimentos/{id}/revisao` | aprovar, editar ou descartar a resposta (SSE) |
+
+Os eventos SSE são `mensagem`, `passo`, `texto` (pedaço do rascunho), `pendente`, `consumo`, `erro` e `fim`.
+
+## Destaques de engenharia
+
+### Assuntos em paralelo, com dependência em ondas
+
+**O quê.** A triagem devolve os assuntos e um mapa `espera` (assunto → os que respondem antes dele). O `despachar`
+roda depois da triagem e depois de cada onda. Ele manda um `Send` para cada assunto que ainda não respondeu e não
+espera mais ninguém. Quem esperava recebe no pedido o que os anteriores responderam (`anteriores`).
+
+- Sem dependência: `triagem → despachar → (pix ‖ cartoes) → despachar → juntar`.
+- Com dependência: `triagem → despachar → pix → despachar → conta → despachar → juntar`.
+
+**Por quê.** Assuntos independentes não devem esperar um pelo outro. O dependente precisa do resultado do anterior:
+o saldo depois da devolução, ou se o saldo cobre a fatura. O LangGraph só passa ao passo seguinte quando todos os
+nós do passo terminam, pausas incluídas. Por isso uma aprovação pendente na primeira onda segura a segunda, que
+consulta o saldo com a ação já decidida.
+
+**Fronteira de confiança.** A saída do modelo passa por `sanear_dependencias`. Some a dependência de assunto fora da
+mensagem e a de um assunto com ele mesmo. Num ciclo, nenhuma dependência do ciclo fica. Os destinos são reordenados
+para quem espera vir depois, que é também a ordem da resposta.
+
+**Trade-off.** A segunda onda só começa quando toda a primeira termina. Cada assunto custa um agente a mais, e a
+resposta juntada custa mais uma chamada.
+
+### Uma voz só e guardrails determinísticos
+
+**O quê.** O `juntar` roda uma vez, depois da última onda. Com mais de uma resposta, uma chamada ao modelo (a
+redação) escreve uma mensagem só: uma saudação, a ordem da triagem, nenhuma menção a especialistas. A redação não
+consulta nada. Se ela falhar, seguem as respostas de cada assunto, coladas.
+
+Os guardrails olham o texto final contra tudo o que os especialistas consultaram:
+
+- fonte entre colchetes que não veio de `buscar_conhecimento`;
+- prazo ou valor em reais que não aparece em nenhuma consulta nem no contexto do cliente ("7 dias úteis" quando a
+  norma diz "até 7 dias");
+- pedido de senha, CVV, código de segurança, token ou número do cartão ("nunca informe sua senha" não conta).
+
+Antes disso, a API já mascarou CPF e cartão, e as ferramentas leem o cliente da sessão, nunca de um argumento do
+modelo.
+
+**Por quê.** Uma regra é barata, previsível e testável. Como a checagem olha o texto final, um valor que a redação
+inventar vira alerta como qualquer outro (há teste para isso).
+
+**Trade-off.** Os alertas não bloqueiam: aparecem para o atendente na revisão. A regex só pega números em algarismo
+("sete dias" passa) e o pedido com o verbo perto do dado. Os dois limites estão marcados no código.
+
+### Humano no controle e idempotência
+
+**O quê.** Há dois pontos de pausa:
+
+- o `HumanInTheLoopMiddleware` em `bloquear_cartao`, `abrir_contestacao` e `solicitar_devolucao_med`, com as
+  decisões aprovar, corrigir os dados (`edit`) ou recusar com motivo. Na correção, a API aceita só os campos que a
+  ação já tem, e o nome da ação vem da pendência, nunca do corpo do pedido;
+- o nó `revisao`, com aprovar, editar ou descartar a resposta.
+
+Dois especialistas da mesma onda podem pausar juntos. A API mostra as ações numa lista só e devolve cada decisão à
+pausa certa: `Command(resume={id_da_pausa: {"decisions": [...]}})`. O checkpointer salva o estado a cada passo, então
+a pausa pode durar horas e voltar em outro processo.
+
+**Idempotência.** Ao retomar, o LangGraph roda o nó de novo desde o início. Por isso:
+
+- antes do `interrupt()`, só leitura. Os efeitos vêm depois da decisão;
+- cada ferramenta sensível consulta o registro de ações antes de agir, com filtro exato por tipo e referência. O
+  mesmo pedido, mesmo em outro atendimento, devolve o protocolo antigo;
+- a API só aceita a decisão que o grafo espera. Outra recebe 409.
+
+**Por quê.** A ação sensível é o ponto de maior risco. A pausa fica no lugar mais estreito possível: na chamada da
+ferramenta, com os argumentos que vão rodar.
+
+**Trade-off.** Buscar e registrar não é atômico. Com concorrência real, a troca é uma restrição única no banco (ou a
+escrita condicional nos próximos passos).
+
+### Filas e workers
+
+**O quê.** Com `ESPECIALISTAS_REMOTOS=true` (ligado na AWS), o nó do especialista não roda o agente. Ele publica o
+pedido no SNS, com o atributo `assunto`. Cada especialista tem uma fila SQS inscrita com filtro nesse atributo e uma
+DLQ (3 recebimentos sem sucesso). O worker (`copiloto-worker`) lê as filas com long polling e roda o mesmo
+`responder()` do modo local. Ele guarda a resposta, publica no Redis, no canal da correlação, e só então apaga a
+mensagem.
+
+- **Correlação determinística:** `<thread do atendimento>:<checkpoint_ns da tarefa>:<passo>`. O nó que roda de
+  novo repete as mesmas correlações.
+- **Uma resposta por correlação:** no Redis (um dia), no store do Postgres (o atendimento todo) e no checkpointer do
+  agente (se o worker caiu antes de guardar). Uma mensagem repetida não chama o modelo de novo.
+- **Aprovação entre processos:** a pausa do agente no worker vira pausa do grafo, no mesmo formato do
+  `HumanInTheLoopMiddleware`. A API e o front não mudam.
+
+**Por quê.** Os especialistas escalam separados da API, pela profundidade das filas. Um pedido que falha três vezes
+vai para a DLQ, com alarme, em vez de sumir.
+
+**Trade-off.** Mais peças e mais latência. O nó espera até 120 s e falha sem repetir. Se a visibilidade da fila
+vencer com o agente ainda rodando, o modelo pode ser chamado duas vezes: a resposta guardada e o registro de ações
+evitam o efeito em dobro, mas não o custo. Os detalhes estão em [docs/filas.md](docs/filas.md).
+
+### Custo e teto
+
+- **Fila de modelos:** primeiro o Amazon Nova 2 Lite pelo Bedrock. Quando ele falha (limite, alta demanda), o
+  próximo responde: os modelos do nível gratuito do Gemini e, por último, o Claude Haiku 5.5, pago, só com
+  `ANTHROPIC_API_KEY`. O Gemini roda sem retentativa própria, para o modelo sem cota passar a vez na hora. A
+  retentativa fica por fora da fila inteira (`ModelRetryMiddleware` e `RetryPolicy` nos nós).
+- **Menos chamadas:** a triagem por regra não chama o modelo. O `ModelCallLimitMiddleware` limita cada especialista
+  a 8 chamadas ao modelo por execução, contra laço de ferramentas.
+- **Custo visível:** cada atendimento soma os tokens e o custo estimado pela tabela de `consumo.py`. O total aparece
+  no painel e em `GET /api/atendimentos/{id}`. Com `LANGSMITH_*` no `.env`, cada execução vira um trace no
+  LangSmith, agrupado por atendimento.
+- **Teto diário:** na AWS, 200 mensagens por dia para todos os visitantes juntos e 30 por pessoa, no horário de
+  Brasília. A recusa (429) vem antes de rodar o grafo. Um pedido recusado por conflito (409) não gasta o teto.
+- **Visitante anônimo:** sem login, cada navegador é um visitante, com um ID aleatório guardado nele. Cada um vê só
+  os próprios atendimentos (o de outro responde 404). O login com o Google é opcional: a API confere assinatura,
+  emissor, audiência e validade do token, e o atendente vem do token, nunca do corpo do pedido.
+
+**Trade-off.** O teto lê e soma sem atomicidade: dois pedidos ao mesmo tempo podem passar um do limite. Trocar de ID
+escapa do teto por pessoa, mas não do teto geral. O preço do Nova na tabela vem de agregadores, não da página da
+AWS (marcado no código).
+
+### Avaliação
+
+- **Triagem:** `evals/avaliar_triagem.py` roda o modelo de verdade contra 43 casos de referência em
+  `evals/triagem.jsonl`. Eles se dividem em seis grupos: base (16), curta (8), digitação (6), ambígua (5), vários
+  assuntos (4) e dependência (4). Sete casos têm mais de um assunto, e neles o eval confere também quem espera quem.
+  O último resultado, com o Nova 2 Lite, foi 39/43 nas categorias e 6/7 nas dependências.
+- **Respostas (LLM-as-judge):** `evals/avaliar_respostas.py` lê as revisões guardadas no Postgres. Cada uma tem a
+  pergunta, a sugestão, o que os especialistas consultaram e o que o atendente fez. Um juiz de outra família que o
+  modelo principal (por padrão o Gemini 3.8 Flash) diz se cada afirmação da sugestão se apoia nas consultas. O relatório cruza o veredito
+  com aprovar, editar e descartar.
+
+**Trade-off.** Os evals chamam o modelo de verdade, então ficam fora do CI. A concordância do juiz com o atendente é
+um sinal aproximado: uma edição pode ser só de tom.
+
+### Outras decisões
 
 - **O cliente vem do contexto, não do modelo.** O `Contexto` (cliente e atendente) entra pelo `context_schema` do
   LangGraph, e as ferramentas leem `runtime.context`. Um texto malicioso não faz o agente consultar outra pessoa.
-- **Filtro exato para decidir, significado para lembrar.** O registro de ações usa `filter`; a busca semântica sempre
-  devolve algo parecido e serviria mal para "já fiz isso?".
-- **Antes do `interrupt()`, só leitura.** Ao retomar, o nó roda de novo desde o início; efeitos vêm depois da decisão.
-- **Agente dentro do nó.** A conversa com o cliente guarda só mensagens dele e respostas enviadas; o raciocínio e as
-  ferramentas ficam no subgrafo do especialista e aparecem no front pelo stream.
-- **Identidade de fora, sem senha guardada aqui.** O Google autentica; a API só confere o token (chaves públicas
-  do Google, emissor, audiência, validade). Trocar por Cognito, com o Google federado, muda só quem confere o token.
-- **Fila de modelos com o pago por último.** O `ModelFallbackMiddleware` nos agentes e o `with_fallbacks` na
-  triagem e na memória passam a vez ao próximo modelo. Os modelos do Gemini rodam sem retentativa própria, para o
-  que está sem cota ceder a vez na hora; a retentativa fica por fora da fila inteira.
-- **Bedrock primeiro, Gemini de reserva.** Na AWS, o modelo vem pela role da tarefa, sem chave guardada. Se o
-  Bedrock barrar por limite, a fila passa a vez ao Gemini gratuito: o atendimento não para.
-- **Load balancer sem IP público.** Com o VPC origin, a API só é alcançável pelo CloudFront, em HTTPS. Sem domínio
-  próprio, não há certificado para o ALB, e ninguém fala com ele em HTTP direto.
+- **Filtro exato para decidir, significado para lembrar.** A busca semântica sempre devolve algo parecido e serviria
+  mal para responder "já fiz isso?".
+- **Uma raiz de composição.** Só `dependencias.py` escolhe as implementações concretas. O banco é um `Protocol`, e
+  os testes trocam tudo por versões falsas.
+- **Especialista novo é um item de lista.** Um item em `especialistas_do_banco` e a triagem e o grafo se ajustam. Na
+  AWS, o nome entra também em `ASSUNTOS`, em `infra/lib/filas.ts`, e um teste confere as duas listas.
+- **Identidade de fora, sem senha guardada aqui.** O Google autentica, e a API só confere o token. Trocar pelo
+  Cognito, com o Google federado, muda só quem confere o token.
 - **Embeddings de 768 dimensões.** O índice HNSW do pgvector aceita até 2000.
+
+## Arquitetura na AWS
+
+```mermaid
+flowchart LR
+    usuario([Navegador]) -- HTTPS --> cf[CloudFront]
+    cf -- "/*" --> s3[("S3 privado<br/>front Angular")]
+    subgraph vpc ["VPC sem NAT Gateway"]
+        subgraph isoladas ["Subnets isoladas, sem rota para a internet"]
+            alb[ALB interno]
+            rds[("RDS Postgres 17<br/>pgvector")]
+            redis[("ElastiCache Serverless<br/>Valkey 8, TLS")]
+        end
+        subgraph publicas ["Subnets públicas, IP público só para sair"]
+            api["ECS Fargate: API<br/>FastAPI e grafo"]
+            worker["ECS Fargate: worker<br/>especialistas, 1 a 3 tarefas"]
+        end
+    end
+    cf -- "/api/* por VPC origin" --> alb --> api
+    api -- "Publish, atributo assunto" --> sns[["SNS copiloto-pedidos"]]
+    sns -- "filtro por assunto" --> sqs[("SQS: cartoes, pix e conta")]
+    sqs -. "3 falhas" .-> dlq[("DLQs, com alarme")]
+    sqs --> worker
+    worker -- "SET e PUBLISH" --> redis
+    redis -- SUBSCRIBE --> api
+    api & worker --> rds
+    api & worker --> bedrock["Bedrock<br/>Nova 2 Lite"]
+    api & worker -. "reserva e embeddings" .-> gemini[Gemini]
+    sm["Secrets Manager"] -. "chaves e senha do banco" .-> api & worker
+    api & worker -. "logs e métricas" .-> cw["CloudWatch<br/>painel e alarme"]
+```
+
+Tudo fica em `infra/` (CDK em TypeScript), numa stack só, `Copiloto`:
+
+- **Entrada:** o CloudFront entrega o front (bucket privado, com Origin Access Control) e a API em `/api/*`. É um
+  endereço só, em HTTPS, sem CORS. O ALB é interno, e o CloudFront chega nele por um VPC origin. A rota da API não
+  tem cache (cada resposta é de um atendente) nem compressão (que seguraria os eventos do SSE).
+- **Rede:** VPC sem NAT Gateway, o item mais caro de uma VPC. As tarefas do Fargate ficam nas subnets públicas, com
+  IP público, para chegar ao Bedrock, ao Gemini, ao SQS e ao ECR. O ALB, o RDS e o Redis ficam nas isoladas.
+- **Computação:** a API e o worker usam a mesma imagem, com comandos diferentes. O worker não tem load balancer e
+  escala de 1 a 3 tarefas pela soma das mensagens visíveis nas filas.
+- **Filas:** o tópico, as filas, as DLQs e as inscrições com filtro vêm do CDK. A app só acha as filas pelo nome.
+- **Dados:** RDS Postgres 17 com pgvector (checkpointer, store e o banco fictício) e ElastiCache Serverless com
+  Valkey, só com TLS e com teto de 1 GB e de 1.000 ECPU/s.
+- **Segredos:** a senha do banco é gerada pelo RDS no Secrets Manager. As chaves do Gemini e da busca na web ficam
+  num segredo criado fora da stack: o valor nunca passa pelo CloudFormation, e o destroy não o apaga.
+- **IAM de menor privilégio:** a role da API só publica no tópico. A do worker só consome as filas dos
+  especialistas, sem as DLQs. As duas só chamam o Nova 2 Lite, pelo perfil global do Bedrock.
+- **Observabilidade:** o painel `Copiloto` no CloudWatch mostra pedidos e erros da API, o Bedrock (chamadas,
+  limites, tokens, latência), as tarefas, o banco, as filas, as DLQs, o Redis e os avisos dos logs. O alarme
+  `copiloto-dlq-com-pedido` dispara com uma mensagem em qualquer DLQ.
+
+## Qualidade
+
+- **Testes:** `uv run pytest -q` roda 89 testes com um modelo falso, sem chave e sem custo. Hoje passam 88. O do
+  `BancoPostgres` só roda com `DATABASE_URL`. Os testes cobrem:
+  - o grafo: ondas em paralelo e com dependência, aprovação que segura a onda seguinte, redação que falha ou
+    inventa um valor, ação recusada, ação corrigida, ação repetida e a fila de modelos;
+  - a API: SSE de ponta a ponta, 409 e 422 na borda, decisões de dois especialistas, login, visitantes e teto;
+  - a triagem, os guardrails, a memória e o consumo;
+  - as filas, com o `mock_aws` do moto e o fakeredis: filtro por assunto, DLQ, pedido repetido sem chamar o modelo
+    e o grafo pausando e retomando com o especialista no worker;
+  - a infraestrutura, no template do `cdk synth` (16 testes): banco, ALB e Redis fora da internet, chaves só no
+    Secrets Manager, IAM do Bedrock e das filas, CloudFront sem cache na API, escala do worker e alarme da DLQ.
+    Sem o template, esses testes são pulados.
+- **Lint:** `ruff check` e `ruff format --check` no Python, e `tsc` na infra.
+- **CI:** o GitHub Actions (`.github/workflows/ci.yml`) roda, a cada push, três jobs: lint e testes do Python, build
+  do front, e synth da infra seguido de `tests/test_infra.py`. O `make check` roda o mesmo na máquina.
+- **Evals:** `uv run python evals/avaliar_triagem.py` e `make juiz`, descritos em [Avaliação](#avaliação).
+
+## Como rodar
+
+### Pré-requisitos
+
+- [uv](https://docs.astral.sh/uv/), Node 22+ e Docker;
+- uma [chave do Gemini](https://aistudio.google.com/apikey). Ela é obrigatória: os embeddings e os modelos de
+  reserva vêm dela;
+- opcional: AWS CLI v2 com `aws login`, para o Bedrock.
+
+### Modo normal
+
+```bash
+cp .env.example .env    # preencha GOOGLE_API_KEY e descomente DATABASE_URL
+make                    # Postgres (5433), API (8000) e front (4200) num terminal só; Ctrl+C para
+```
+
+Abra http://localhost:4200. A documentação da API fica em http://127.0.0.1:8000/docs.
+
+O `make` confere a sessão da AWS e abre o `aws login` se ela venceu. Sem AWS, ponha
+`MODELO=google_genai:gemini-3.5-flash-lite` no `.env` e suba as partes em terminais separados: `make banco`,
+`make api` e `make front`. Sem `DATABASE_URL`, tudo fica em memória e some ao reiniciar.
+
+### Modo com filas, como na AWS
+
+```bash
+make filas                            # moto (SNS e SQS, porta 5000) e Redis (6379)
+make worker                           # worker de todos os especialistas; cria as filas no emulador
+ESPECIALISTAS_REMOTOS=true make api   # em outro terminal
+make front                            # em outro terminal
+```
+
+Use o Postgres (`DATABASE_URL`): sem ele, a API e o worker não dividem o banco fictício nem as pausas. As filas do
+emulador ficam em http://localhost:5000/moto-api/. O `make parar` para o Postgres, o moto e o Redis.
+
+### Login com o Google (opcional)
+
+1. No Google Cloud Console, crie um ID do cliente OAuth do tipo "Aplicativo da Web", com `http://localhost:4200` e
+   `http://localhost` nas origens JavaScript autorizadas.
+2. Ponha o ID em `GOOGLE_CLIENT_ID` no `.env` e reinicie a API. Sem ele, o botão "Entrar" não aparece.
+
+### Publicar na AWS
+
+Pré-requisitos: AWS CLI v2 com `aws login`, Docker (o CDK constrói a imagem na máquina) e o bootstrap do CDK, uma
+vez por conta e Região (`cd infra && npx cdk bootstrap`).
+
+1. `make segredo` cria ou atualiza o segredo `copiloto/chaves` com as chaves do `.env`, sem mostrá-las.
+2. `make deploy` publica só com visitantes. `make deploy-google` publica com o login do Google, usando o
+   `GOOGLE_CLIENT_ID` do `.env`. A primeira vez leva uns 20 minutos, por causa do RDS e do CloudFront.
+3. O deploy mostra o `Endereco` e o `PainelUrl`. Com o login do Google, cadastre o `Endereco` nas origens
+   JavaScript autorizadas do OAuth Client.
+4. `make destroy` apaga a stack. O segredo das chaves fica.
+
+O RDS, as duas tarefas do Fargate, o ALB e o ElastiCache cobram por hora, mesmo sem uso. Destrua a stack quando
+não estiver usando.
+
+## Limitações conhecidas
+
+- **Visitante sem login:** o ID do visitante fica no navegador. Quem souber esse ID vê os atendimentos e os
+  clientes dele, como num link secreto; os dados são fictícios.
+- **Painel no modo com filas:** a demo mostra a triagem e o fim de cada assunto, mas não as ferramentas que o worker
+  chamou. Os tokens gastos no worker não entram no consumo do atendimento.
+- **Worker:** o nó desiste depois de 120 s sem retentativa. No desligamento, o worker não drena o que já pegou, e o
+  pedido volta pela fila. Uma mensagem acima de 256 KB, o limite do SNS, pediria o padrão claim-check.
+- **Concorrência:** o teto diário e o registro de ações leem e gravam sem atomicidade.
+- **Guardrails:** são regex. Avisam, não bloqueiam, e só pegam números em algarismo.
+- **Apagar um fato** tira o fato da memória, mas o texto pode seguir no histórico da conversa em que foi dito.
+- **Infra de demonstração:** RDS numa zona só, sem domínio próprio, e uma conexão ao Postgres para o checkpointer e
+  outra para o store, sem pool.
+- **Embeddings no Gemini:** mesmo com o Bedrock, a busca por significado depende da chave do Gemini.
 
 ## Próximos passos
 
-Fácil:
-- [x] Alerta para prazo ou valor sem fonte: a resposta pode prometer "7 dias úteis" sem citar a base. Estender
-      `guardrails.citacoes_sem_base`.
-- [x] Decidir cada ação separadamente no painel (aprovar uma, recusar outra).
-- [ ] Testes do front (Vitest) para `sse.ts` e `AtendimentoService`.
-- [ ] Mais casos no eval da triagem, incluindo mensagens ambíguas e conversas de vários turnos. Exemplo: "perdi meu
-      cartão e quero saber meu saldo" cai só em cartões pela regra fixa.
-- [ ] Critérios do juiz para o tom: uma voz só (sem citar especialistas nem a divisão interna), texto sem markdown
-      (o Nova às vezes usa negrito e listas) e nenhum pedido de dado que o banco não pede.
+O projeto segue em andamento. O que já foi feito está marcado; o resto não tem data prometida.
 
-Médio:
-- [x] Streaming de tokens da sugestão (`stream_mode="messages"`), para o texto aparecer enquanto o modelo escreve.
-- [x] Decisão `edit` na aprovação: o atendente corrige os argumentos antes de a ação rodar.
-- [x] Avaliar a fundamentação das respostas com LLM-as-judge, usando os descartes e as edições como base.
-- [x] Tracing e custo por atendimento (LangSmith ou OpenTelemetry).
-- [x] Autenticação: `atendente_id` vindo do token, não do corpo da requisição.
-- [ ] Clientes por atendente: cada um vê os 3 padrão e os que criou, e só o dono edita ou exclui.
-- [x] Memória: consolidar fatos repetidos ou contraditórios e permitir que o atendente apague um fato (LGPD).
-
-Avançado:
-- [x] Especialista remoto por fila (SNS e SQS, emulados com o moto) e resposta por Redis pub/sub com correlation id.
-- [ ] Passos ao vivo dos especialistas remotos (ferramenta e resultado) no painel, via `get_stream_writer`.
-- [ ] Consumo dos workers no total do atendimento.
-- [ ] Deploy na AWS: modelo no Bedrock, API no ECS Fargate, RDS Postgres com pgvector, infraestrutura em CDK.
+**Agentes e grafo**
+- [x] Especialistas em paralelo, com dependência em ondas, e uma resposta só, numa voz só.
+- [x] Cada ação decidida separadamente, inclusive com `edit`: o atendente corrige os argumentos antes de a ação rodar.
+- [x] Streaming da sugestão enquanto o modelo escreve.
+- [x] Memória que consolida fatos repetidos ou contraditórios, e o atendente pode apagar um fato (LGPD).
 - [ ] Ferramentas do banco como servidor MCP (`langchain-mcp-adapters`).
+- [ ] Passos ao vivo dos especialistas remotos no painel (`get_stream_writer`) e o consumo dos workers no total do
+      atendimento.
 - [ ] Depurar o grafo no LangGraph Studio (`langgraph.json` + `langgraph dev`).
+
+**Qualidade e segurança da resposta**
+- [x] Alertas para fonte que não veio da base, prazo ou valor sem fonte e pedido de senha ou código.
+- [x] LLM-as-judge da fundamentação, usando os descartes e as edições do atendente.
+- [x] Eval da triagem com mensagens ambíguas, com erros de digitação, com vários assuntos e com dependência entre eles.
+- [ ] Conversas de vários turnos no eval e o caso "perdi meu cartão e quero saber meu saldo", que cai só em cartões
+      pela regra fixa.
+- [ ] Critérios de tom no juiz: uma voz só, texto sem markdown e nenhum pedido de dado que o banco não pede.
+- [ ] Testes do front (Vitest) para `sse.ts` e `AtendimentoService`.
+
+**Identidade e demo pública**
+- [x] `atendente_id` vindo do token (login com o Google, opcional) e visitante anônimo isolado por navegador.
+- [x] Teto diário de mensagens.
+- [x] Clientes por atendente: cada visitante tem a sua cópia dos clientes fictícios e vê só os que criou.
+- [ ] Login com o Cognito, com o Google federado.
+
+**AWS e filas**
+- [x] Deploy em CDK: Bedrock, ECS Fargate (API e worker), RDS com pgvector, SNS e SQS com DLQ, ElastiCache e
+      CloudFront.
+- [x] Especialista remoto por fila e resposta por Redis pub/sub com correlation id.
+- [x] Tracing e custo por atendimento (LangSmith).
+- [ ] Worker que trata o SIGTERM: para de ler e termina o que já pegou.
+- [ ] Lock por correlação no Redis (`SET NX`), para a visibilidade vencida não chamar o modelo duas vezes.
+- [ ] Registro de ações no DynamoDB, com escrita condicional para a idempotência.
+- [ ] Eventos de auditoria (ação proposta, aprovada, recusada, executada) no EventBridge, com uma Lambda que grava a
+      trilha.
+- [ ] Juiz assíncrono: cada revisão julgada logo depois, fora do caminho do atendente.
+- [ ] Tracing com o X-Ray, da API ao worker.
+- [ ] Deploy pelo GitHub Actions com OIDC, sem chave da AWS guardada.
+
+## Estrutura de pastas
+
+```
+src/copiloto/
+  agentes/          prompts, triagem, especialistas (create_agent + middlewares) e a fila de modelos
+  api/              FastAPI: rotas, esquemas, eventos SSE, login e teto diário
+  dados/            banco fictício (JSON, em memória ou no Postgres) e as normas em Markdown
+  ferramentas/      ferramentas de cartões, Pix e conta
+  fila/             transporte (SNS, SQS e Redis), nó remoto e worker
+  grafo/            estado, nós e montagem do StateGraph
+  memoria/          checkpointer e store, fatos do cliente, conhecimento e registro de ações
+  config.py         configurações lidas do .env
+  consumo.py        tokens e custo por atendimento
+  dependencias.py   raiz de composição
+  dominio.py        modelos, Contexto da sessão e o contrato Banco
+  guardrails.py     máscara de CPF e cartão e os alertas da revisão
+web/                front Angular 22 (signals, zoneless, OnPush), SSE por fetch
+infra/              CDK em TypeScript: a stack Copiloto
+evals/              eval da triagem e LLM-as-judge
+tests/              pytest: grafo, API, filas emuladas e o template da infra
+docs/               grafo.md, filas.md e a imagem da tela
+Makefile            atalhos (make help)
+docker-compose.yml  Postgres com pgvector; moto e Redis no perfil filas
+Dockerfile          imagem da API e do worker
+```
 
 ## Referências
 
+LangChain e LangGraph:
 [Agentes](https://docs.langchain.com/oss/python/langchain/agents) ·
 [Middlewares prontos](https://docs.langchain.com/oss/python/langchain/middleware/built-in) ·
 [Humano no controle](https://docs.langchain.com/oss/python/langchain/human-in-the-loop) ·
 [Runtime e contexto](https://docs.langchain.com/oss/python/langchain/runtime) ·
+[Graph API: Send e Command](https://docs.langchain.com/oss/python/langgraph/graph-api) ·
 [Interrupts](https://docs.langchain.com/oss/python/langgraph/interrupts) ·
 [Persistência](https://docs.langchain.com/oss/python/langgraph/persistence) ·
 [Stores](https://docs.langchain.com/oss/python/langgraph/stores) ·
-[Subgrafos](https://docs.langchain.com/oss/python/langgraph/use-subgraphs) ·
+[Subgrafos](https://docs.langchain.com/oss/python/langgraph/use-subgraphs)
+
+AWS:
+[Filtro de mensagens do SNS](https://docs.aws.amazon.com/sns/latest/dg/sns-message-filtering.html) ·
+[DLQ do SQS](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html) ·
+[VPC origins do CloudFront](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-vpc-origins.html)
+
+Web:
 [SSE no FastAPI](https://fastapi.tiangolo.com/tutorial/server-sent-events/) ·
 [linkedSignal](https://angular.dev/guide/signals/linked-signal)

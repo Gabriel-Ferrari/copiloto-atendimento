@@ -2,10 +2,11 @@
 
 No modo padrão, cada especialista (cartões, Pix, conta) roda dentro do nó do grafo, no processo da API. No modo
 remoto, o nó só publica o pedido numa fila e espera: quem roda o agente é um worker, que pode escalar sozinho por
-assunto. A configuração liga o modo remoto (`ESPECIALISTAS_REMOTOS=true`). Os testes e o `make dev` não mudam.
+assunto. A configuração liga o modo remoto (`ESPECIALISTAS_REMOTOS=true`); na AWS, a stack já liga. Os testes e o
+`make dev` não mudam.
 
-Esta é a fase 2b: as filas emuladas na máquina. A fase 2c leva o mesmo desenho para a AWS (veja o fim deste
-documento).
+Na máquina, o SNS e o SQS são emulados pelo moto. Na AWS, o mesmo desenho roda com os serviços de verdade (veja o
+fim deste documento).
 
 ## Desenho
 
@@ -20,7 +21,7 @@ flowchart LR
     topico -- "assunto=conta" --> fconta[("SQS copiloto-conta")]
     fpix -. "3 falhas" .-> dpix[("DLQ copiloto-pix-dlq")]
     fpix & fcartoes & fconta --> worker["copiloto-worker<br/>long polling, roda responder()"]
-    worker -- "SET + PUBLISH<br/>copiloto:respostas:correlação" --> redis[("Redis")]
+    worker -- "SET copiloto:resposta:correlação<br/>PUBLISH copiloto:respostas:correlação" --> redis[("Redis")]
     redis -- "SUBSCRIBE" --> no
     worker <--> pg[("Postgres<br/>checkpointer e store")]
 ```
@@ -89,7 +90,7 @@ sequenceDiagram
     W->>Q: DeleteMessage
     R-->>G: {"pausa": …}
     G->>G: interrupt(pausa): a API mostra a ação ao atendente
-    Note over G: o atendente aprova; o nó roda de novo
+    Note over G: o atendente aprova, e o nó roda de novo
     G->>R: GET …:0 (guardada: a mesma pausa, sem fila)
     G->>G: interrupt devolve {"decisions": […]}
     G->>Q: pedido, passo 1, com as decisões
@@ -160,7 +161,7 @@ parte fica pronta. Para ligar:
 - **Repetição no `montar_grafo`:** o worker repete a lista de ferramentas comuns do `montar_grafo`. Uma função só
   vai servir aos dois quando o `montagem.py` puder mudar.
 
-## Na AWS (fase 2c, em CDK: `infra/lib/filas.ts`, `redis.ts` e `worker.ts`)
+## Na AWS (em CDK: `infra/lib/filas.ts`, `redis.ts` e `worker.ts`)
 
 - **Filas:** o CDK cria o tópico, as filas, as DLQs e as inscrições. Na inscrição,
   `SqsSubscription(fila, filterPolicy, rawMessageDelivery: true)` já cria a policy da fila para o SNS. A app não

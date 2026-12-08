@@ -54,27 +54,28 @@ flowchart TD
   ações numa lista só e, na volta, agrupa as decisões pelo id de cada pausa: `Command(resume={id: {"decisions": ...}})`.
   O especialista que já tinha terminado não roda de novo.
 - O checkpointer salva o estado a cada passo, com `thread_id` igual ao id do atendimento. Por isso a pausa pode durar horas e voltar em outro processo.
-- `triagem` e os especialistas têm `RetryPolicy`: um erro passageiro do Gemini roda o nó de novo.
+- `triagem` e os especialistas têm `RetryPolicy`: um erro passageiro do provedor do modelo roda o nó de novo.
 
 ## 2. Dentro de um especialista
 
-O nó `no_especialista` busca o que o copiloto lembra do cliente e chama o agente do `create_agent`. O laço abaixo
-é o mesmo para cartões, Pix e conta; só mudam as ferramentas e quais delas são sensíveis.
+O nó `no_especialista` chama `responder()`, que busca o que o copiloto lembra do cliente e chama o agente do
+`create_agent`. No modo com filas, o worker roda o mesmo `responder()` ([filas.md](filas.md)). O laço abaixo é o
+mesmo para cartões, Pix e conta; só mudam as ferramentas e quais delas são sensíveis.
 
 ```mermaid
 flowchart TD
     no(["no_especialista"]) --> memoria["Fatos do cliente<br/>busca semântica no store"]
-    memoria --> limite{"ModelCallLimit<br/>até 8 chamadas por turno"}
-    limite -->|dentro do limite| modelo["model<br/>dynamic_prompt monta o prompt com o cliente e a data<br/>ModelRetry tenta de novo se falhar"]
+    memoria --> limite{"ModelCallLimit<br/>até 8 chamadas por execução"}
+    limite -->|dentro do limite| modelo["model<br/>dynamic_prompt monta o prompt com o cliente e a data<br/>ModelRetry tenta de novo, ModelFallback passa a vez ao próximo modelo"]
     limite -->|estourou| saida
     modelo --> hitl{"HumanInTheLoop<br/>a ferramenta pedida é sensível?"}
     hitl -->|não pediu ferramenta| saida
     hitl -->|consulta| tools
-    hitl -->|"sensível: bloquear, contestar, MED"| pausa[["interrupt(): o atendente aprova ou recusa"]]
-    pausa -->|aprova| tools["tools<br/>dados do banco, base de conhecimento, memória"]
+    hitl -->|"sensível: bloquear, contestar, MED"| pausa[["interrupt(): o atendente aprova, corrige ou recusa"]]
+    pausa -->|aprova ou corrige os dados| tools["tools<br/>dados do banco, base de conhecimento, memória"]
     pausa -->|recusa com motivo| limite
     tools --> limite
-    saida(["sugestao<br/>+ alerta se citou fonte que não veio da base"])
+    saida(["parte do assunto<br/>texto, consultas e contexto do cliente<br/>os alertas saem depois, no juntar"])
 ```
 
 - A ferramenta sensível olha o registro de ações antes de agir. Se o mesmo pedido já foi feito, devolve o protocolo antigo em vez de repetir.
