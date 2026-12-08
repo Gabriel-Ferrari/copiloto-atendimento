@@ -36,16 +36,34 @@ export class AtendimentoService {
   }
 
   async iniciar(cliente: ClienteResumo): Promise<void> {
-    const { id } = await firstValueFrom(
-      this.http.post<{ id: string }>('/api/atendimentos', { cliente_id: cliente.id }),
-    );
-    this.cliente.set(cliente);
-    this.atendimentoId.set(id);
+    this.ocupado.set(true);
+    this.erro.set(null);
+    try {
+      const { id } = await firstValueFrom(
+        this.http.post<{ id: string }>('/api/atendimentos', { cliente_id: cliente.id }),
+      );
+      this.cliente.set(cliente);
+      this.atendimentoId.set(id);
+      this.mensagens.set([]);
+      this.passos.set([]);
+      this.pendente.set(null);
+      await this.atualizarMemoria();
+    } catch {
+      this.erro.set('Não deu para abrir o atendimento. Confira se a API está rodando e tente de novo.');
+    } finally {
+      this.ocupado.set(false);
+    }
+  }
+
+  /** Volta para a escolha de cliente. O atendimento anterior continua salvo no servidor. */
+  novo(): void {
+    this.cliente.set(null);
+    this.atendimentoId.set(null);
     this.mensagens.set([]);
     this.passos.set([]);
     this.pendente.set(null);
+    this.memoria.set(null);
     this.erro.set(null);
-    await this.atualizarMemoria();
   }
 
   enviar(texto: string): Promise<void> {

@@ -1,8 +1,20 @@
-import { ChangeDetectionStrategy, Component, effect, ElementRef, inject, signal, viewChild } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  ElementRef,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { AtendimentoService } from '../atendimento.service';
+import { Decisao } from '../decisao/decisao';
+import { rotulo } from '../modelos';
 
 @Component({
   selector: 'app-conversa',
+  imports: [Decisao],
   templateUrl: './conversa.html',
   styleUrl: './conversa.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -16,11 +28,30 @@ export class Conversa {
     'Quanto custa a segunda via do cartão?',
     'Qual é a taxa Selic hoje?',
   ];
+  /** O que o copiloto está fazendo agora, a partir do último passo que chegou. */
+  protected readonly etapaAtual = computed(() => {
+    const ultimo = this.atendimento.passos().at(-1);
+    switch (ultimo?.etapa) {
+      case 'triagem':
+        return `Copiloto: encaminhado para ${rotulo(ultimo.destino)}…`;
+      case 'ferramenta':
+        return `Copiloto: ${rotulo(ultimo.nome)}…`;
+      case 'resultado':
+        return 'Copiloto: analisando o que encontrou…';
+      case 'sugestao':
+        return 'Copiloto: finalizando…';
+      default:
+        return 'Copiloto: lendo a mensagem…';
+    }
+  });
   private readonly lista = viewChild<ElementRef<HTMLElement>>('lista');
 
   constructor() {
     effect(() => {
-      this.atendimento.mensagens(); // rola para a última mensagem quando chega uma nova
+      // rola para o fim quando chega mensagem, passo ou decisão pendente
+      this.atendimento.mensagens();
+      this.atendimento.passos();
+      this.atendimento.pendente();
       const lista = this.lista()?.nativeElement;
       queueMicrotask(() => lista?.scrollTo({ top: lista.scrollHeight, behavior: 'smooth' }));
     });

@@ -67,8 +67,36 @@ const ROTULOS: Record<string, string> = {
   buscar_conhecimento: 'Base de conhecimento',
   lembrar_do_cliente: 'Guardar na memória',
   tavily_search: 'Busca na web',
+  // argumentos das ferramentas
+  final_cartao: 'Cartão final',
+  transacao_id: 'Transação',
+  motivo: 'Motivo',
+  quantidade: 'Quantidade',
+  pergunta: 'Pergunta',
+  fato: 'Fato',
+  query: 'Busca',
+  // tipos do registro de ações
+  bloqueio: 'Bloqueio de cartão',
+  contestacao: 'Contestação',
+  med: 'Devolução de Pix (MED)',
 };
 
 export function rotulo(nome: string): string {
   return ROTULOS[nome] ?? nome;
+}
+
+export function argumentos(args: Record<string, unknown>): { chave: string; valor: string }[] {
+  return Object.entries(args).map(([chave, valor]) => ({
+    chave: rotulo(chave),
+    valor: typeof valor === 'string' ? valor : JSON.stringify(valor),
+  }));
+}
+
+export function iniciais(nome: string): string {
+  return nome
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((parte) => parte[0].toUpperCase())
+    .join('');
 }

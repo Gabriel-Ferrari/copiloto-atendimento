@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, inject, OnInit } from '@angular/core';
 import { AtendimentoService } from './atendimento.service';
 import { Conversa } from './conversa/conversa';
+import { iniciais } from './modelos';
 import { Painel } from './painel/painel';
 
 @Component({
@@ -12,13 +13,9 @@ import { Painel } from './painel/painel';
 })
 export class App implements OnInit {
   protected readonly atendimento = inject(AtendimentoService);
+  protected readonly iniciais = iniciais;
 
   ngOnInit(): void {
     this.atendimento.carregarClientes();
-  }
-
-  protected iniciar(clienteId: string): void {
-    const cliente = this.atendimento.clientes().find((c) => c.id === clienteId);
-    if (cliente) this.atendimento.iniciar(cliente);
   }
 }

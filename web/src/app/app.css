@@ -9,10 +9,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  flex-wrap: wrap;
-  padding: 0.875rem 1.5rem;
+  padding: 0.75rem 1.5rem;
   background: var(--superficie);
   border-bottom: 1px solid var(--borda);
+}
+
+.topo > button {
+  white-space: nowrap;
 }
 
 .marca {
@@ -27,50 +30,104 @@
   width: 2.25rem;
   height: 2.25rem;
   border-radius: 0.625rem;
-  background: var(--marca);
+  background: var(--banco);
   color: #fff;
 }
 
+.logo svg {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
 h1 {
-  margin: 0;
-  font-size: 1.05rem;
+  font-size: 1.0625rem;
 }
 
 .marca p {
   margin: 0;
-  color: var(--texto-suave);
-  font-size: 0.85rem;
-}
-
-.novo {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.novo label {
-  font-size: 0.85rem;
-  color: var(--texto-suave);
+  color: var(--tinta-suave);
+  font-size: 0.875rem;
 }
 
 .erro {
   margin: 0;
   padding: 0.625rem 1.5rem;
-  background: var(--alerta-fundo);
-  color: var(--alerta-texto);
-  border-bottom: 1px solid var(--alerta-borda);
+  background: #fdecea;
+  color: var(--perigo);
+  border-bottom: 1px solid color-mix(in srgb, var(--perigo) 30%, transparent);
 }
 
 .area {
   flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(22rem, 28rem);
+  grid-template-columns: minmax(0, 1fr) minmax(20rem, 24rem);
   min-height: 0;
 }
 
+.escolha {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 5rem 1.5rem 2rem;
+  text-align: center;
+}
+
+.escolha h2 {
+  font-size: 1.5rem;
+}
+
+.escolha p {
+  max-width: 34rem;
+  margin: 0 0 1.5rem;
+  color: var(--tinta-suave);
+}
+
+.clientes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.75rem;
+  width: min(100%, 48rem);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cliente {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 1rem;
+  border-radius: var(--raio);
+  text-align: left;
+}
+
+.cliente:hover:not(:disabled) {
+  border-color: var(--banco);
+}
+
+.cliente strong,
+.cliente small {
+  display: block;
+}
+
+.cliente small {
+  color: var(--tinta-suave);
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
 @media (max-width: 900px) {
+  .marca p {
+    display: none;
+  }
+
   .area {
     grid-template-columns: 1fr;
+    grid-template-rows: minmax(75dvh, 1fr) auto;
     overflow: auto;
   }
 }

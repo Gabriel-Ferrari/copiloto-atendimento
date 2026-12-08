@@ -1,6 +1,8 @@
 :host {
   display: block;
   min-height: 0;
+  /* coluna de leitura de até 46rem, centralizada */
+  --margem: max(1.5rem, calc((100% - 46rem) / 2));
 }
 
 .conversa {
@@ -8,102 +10,142 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  padding: 1rem 1.5rem;
-  gap: 0.75rem;
-}
-
-header {
-  display: flex;
-  align-items: baseline;
-  gap: 0.5rem;
-}
-
-header span {
-  color: var(--texto-suave);
-  font-size: 0.85rem;
 }
 
 .mensagens {
   flex: 1;
-  overflow-y: auto;
-  margin: 0;
-  padding: 0;
-  list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: 0.875rem;
+  margin: 0;
+  padding: 1.5rem var(--margem);
+  overflow-y: auto;
+  list-style: none;
 }
 
-.mensagens li {
-  max-width: 75%;
+.mensagens > li {
+  max-width: min(34rem, 85%);
+}
+
+.cliente,
+.banco {
   padding: 0.625rem 0.875rem;
-  border-radius: var(--raio);
-  background: var(--superficie);
+}
+
+.cliente {
+  align-self: flex-start;
   border: 1px solid var(--borda);
+  border-radius: var(--raio) var(--raio) var(--raio) 0.25rem;
+  background: var(--superficie);
 }
 
-.mensagens li.banco {
+.banco {
   align-self: flex-end;
-  background: var(--marca-fundo);
-  border-color: color-mix(in srgb, var(--marca) 25%, transparent);
-}
-
-.mensagens p {
-  margin: 0.2rem 0 0;
-  white-space: pre-wrap;
+  border-radius: var(--raio) var(--raio) 0.25rem var(--raio);
+  background: var(--banco);
+  color: #fff;
 }
 
 .autor {
-  font-size: 0.75rem;
-  color: var(--texto-suave);
+  display: block;
+  margin-bottom: 0.125rem;
+  color: var(--tinta-suave);
+  font-size: 0.8125rem;
+  font-weight: 600;
 }
 
-.mensagens li.vazio {
+.banco .autor {
+  color: color-mix(in srgb, #fff 78%, transparent);
+}
+
+.mensagens p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.mensagens > li.vazio {
+  align-self: stretch;
   max-width: none;
-  background: transparent;
-  border-style: dashed;
-  color: var(--texto-suave);
+  color: var(--tinta-suave);
 }
 
 .exemplos {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 0.5rem;
-  margin-top: 0.625rem;
+  margin-top: 0.75rem;
 }
 
 .exemplos button {
-  font-size: 0.85rem;
+  border-radius: var(--raio) var(--raio) var(--raio) 0.25rem;
+  font-weight: 400;
   text-align: left;
 }
 
-form {
-  display: flex;
-  gap: 0.5rem;
-  align-items: flex-end;
+.exemplos button:hover:not(:disabled) {
+  border-color: var(--banco);
 }
 
-textarea {
+.pensando {
+  align-self: flex-end;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--tinta-suave);
+  font-size: 0.875rem;
+}
+
+.pensando::before {
+  content: '';
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--banco);
+  animation: pulsar 1s ease-in-out infinite;
+}
+
+@keyframes pulsar {
+  50% {
+    opacity: 0.2;
+  }
+}
+
+.mensagens > li.rascunho {
+  align-self: flex-end;
+  width: min(34rem, 100%);
+  max-width: none;
+}
+
+.simulador {
+  padding: 0.75rem var(--margem) 1rem;
+  border-top: 1px solid var(--borda);
+  background: var(--superficie);
+}
+
+.simulador label {
+  display: block;
+  margin-bottom: 0.375rem;
+  color: var(--tinta-suave);
+  font-size: 0.8125rem;
+}
+
+.linha {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.linha textarea {
   flex: 1;
-  resize: vertical;
+  min-height: 2.6rem;
+  max-height: 10rem;
+  resize: none;
+  field-sizing: content;
 }
 
 .dica {
-  margin: 0;
-  font-size: 0.85rem;
-  color: var(--alerta-texto);
-}
-
-.inicio {
-  margin: auto;
-  text-align: center;
-  color: var(--texto-suave);
-}
-
-.oculto {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
+  margin: 0.375rem 0 0;
+  color: var(--decisao);
+  font-size: 0.8125rem;
 }

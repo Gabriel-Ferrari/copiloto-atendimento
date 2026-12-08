@@ -1,29 +1,46 @@
 <header class="topo">
   <div class="marca">
-    <span class="logo" aria-hidden="true">◆</span>
+    <span class="logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z" />
+        <path d="m8.5 12 2.5 2.5 4.5-5" />
+      </svg>
+    </span>
     <div>
       <h1>Copiloto de atendimento</h1>
-      <p>O copiloto prepara a resposta; você decide o que chega ao cliente.</p>
+      <p>O copiloto prepara a resposta. Você decide o que chega ao cliente.</p>
     </div>
   </div>
-  <form class="novo" (submit)="$event.preventDefault(); iniciar(cliente.value)">
-    <label for="cliente">Cliente</label>
-    <select id="cliente" #cliente>
-      @for (c of atendimento.clientes(); track c.id) {
-        <option [value]="c.id">{{ c.nome }} · {{ c.segmento }}</option>
-      }
-    </select>
-    <button type="submit" class="primario" [disabled]="!atendimento.clientes().length || atendimento.ocupado()">
-      Novo atendimento
-    </button>
-  </form>
+  @if (atendimento.cliente()) {
+    <button type="button" (click)="atendimento.novo()" [disabled]="atendimento.ocupado()">Novo atendimento</button>
+  }
 </header>
 
 @if (atendimento.erro(); as erro) {
   <p class="erro" role="alert">{{ erro }}</p>
 }
 
-<main class="area">
-  <app-conversa />
-  <app-painel />
-</main>
+@if (atendimento.cliente()) {
+  <main class="area">
+    <app-conversa />
+    <app-painel />
+  </main>
+} @else {
+  <main class="escolha">
+    <h2>Novo atendimento</h2>
+    <p>Escolha um cliente fictício. Você escreve no lugar do cliente, e o copiloto prepara a resposta do banco.</p>
+    <ul class="clientes">
+      @for (c of atendimento.clientes(); track c.id) {
+        <li>
+          <button type="button" class="cliente" (click)="atendimento.iniciar(c)" [disabled]="atendimento.ocupado()">
+            <span class="avatar" aria-hidden="true">{{ iniciais(c.nome) }}</span>
+            <span>
+              <strong>{{ c.nome }}</strong>
+              <small>{{ c.segmento }}</small>
+            </span>
+          </button>
+        </li>
+      }
+    </ul>
+  </main>
+}

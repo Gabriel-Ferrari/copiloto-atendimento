@@ -1,0 +1,74 @@
+@if (acoes(); as pendencia) {
+  <section class="cartao" aria-labelledby="titulo-acao">
+    <h3 id="titulo-acao">
+      {{ pendencia.acoes.length > 1 ? 'O copiloto quer executar ' + pendencia.acoes.length + ' ações' : 'O copiloto quer executar uma ação' }}
+    </h3>
+    <p class="aviso">Roda no sistema do banco em seu nome e fica no protocolo do cliente.</p>
+    @for (a of pendencia.acoes; track $index) {
+      <div class="acao">
+        <strong>{{ rotulo(a.nome) }}</strong>
+        <dl>
+          @for (arg of argumentos(a.args); track arg.chave) {
+            <dt>{{ arg.chave }}</dt>
+            <dd>{{ arg.valor }}</dd>
+          }
+        </dl>
+      </div>
+    }
+    <label for="motivo">Motivo, se recusar. O copiloto lê e ajusta a resposta.</label>
+    <input id="motivo" [value]="motivoDaRecusa()" (input)="motivoDaRecusa.set($any($event.target).value)" />
+    <div class="botoes">
+      <button type="button" (click)="decidir('reject')" [disabled]="atendimento.ocupado()">Recusar</button>
+      <button type="button" class="primario" (click)="decidir('approve')" [disabled]="atendimento.ocupado()">
+        Aprovar e executar
+      </button>
+    </div>
+  </section>
+}
+
+@if (revisao(); as pendencia) {
+  <section class="cartao" aria-labelledby="titulo-rascunho">
+    <header>
+      <h3 id="titulo-rascunho">Rascunho do copiloto</h3>
+      <span class="selo">{{ rotulo(pendencia.destino) }}</span>
+    </header>
+    @for (alerta of pendencia.alertas; track alerta) {
+      <p class="alerta" role="alert"><strong>Confira antes de enviar.</strong> {{ alerta }}</p>
+    }
+    <label for="rascunho" class="oculto">Resposta ao cliente</label>
+    <textarea
+      id="rascunho"
+      rows="6"
+      [value]="rascunho()"
+      (input)="rascunho.set($any($event.target).value)"
+      (keydown)="aoTeclar($event)"
+    ></textarea>
+    @if (fontes().length) {
+      <div class="fontes">
+        <span>Fontes</span>
+        @for (fonte of fontes(); track fonte) {
+          <span class="fonte" [class.sem-base]="semBase().has(fonte)">
+            {{ fonte }}
+            @if (semBase().has(fonte)) {
+              <span class="oculto">(não veio da base)</span>
+            }
+          </span>
+        }
+      </div>
+    }
+    <div class="botoes">
+      <small class="atalho">{{ editado() ? 'Editado por você. ' : '' }}Ctrl+Enter envia.</small>
+      <button type="button" (click)="atendimento.revisar('descartar')" [disabled]="atendimento.ocupado()">
+        Descartar
+      </button>
+      <button
+        type="button"
+        class="primario"
+        (click)="enviarResposta()"
+        [disabled]="atendimento.ocupado() || !rascunho().trim()"
+      >
+        {{ editado() ? 'Enviar editada' : 'Aprovar e enviar' }}
+      </button>
+    </div>
+  </section>
+}

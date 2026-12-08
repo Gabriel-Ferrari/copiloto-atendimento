@@ -1,6 +1,9 @@
-import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { AtendimentoService } from '../atendimento.service';
-import { rotulo } from '../modelos';
+import { argumentos, iniciais, Passo, rotulo } from '../modelos';
+
+type Chamada = Extract<Passo, { etapa: 'ferramenta' }> & { resultado?: string };
+type ItemDaTrilha = Exclude<Passo, { etapa: 'ferramenta' }> | Chamada;
 
 @Component({
   selector: 'app-painel',
@@ -11,39 +14,29 @@ import { rotulo } from '../modelos';
 export class Painel {
   protected readonly atendimento = inject(AtendimentoService);
   protected readonly rotulo = rotulo;
+  protected readonly iniciais = iniciais;
 
-  protected readonly revisao = computed(() => {
-    const p = this.atendimento.pendente();
-    return p?.tipo === 'revisao' ? p : null;
+  /** Os passos com cada resultado junto da chamada que o pediu. */
+  protected readonly trilha = computed(() => {
+    const itens: ItemDaTrilha[] = [];
+    for (const passo of this.atendimento.passos()) {
+      if (passo.etapa === 'resultado') {
+        const chamada = itens.find(
+          (i): i is Chamada => i.etapa === 'ferramenta' && i.nome === passo.nome && i.resultado === undefined,
+        );
+        if (chamada) {
+          chamada.resultado = passo.texto;
+          continue;
+        }
+      }
+      itens.push({ ...passo });
+    }
+    return itens;
   });
-  protected readonly acoes = computed(() => {
-    const p = this.atendimento.pendente();
-    return p?.tipo === 'acoes' ? p : null;
-  });
-  /** Começa com a sugestão do copiloto e volta para ela a cada nova sugestão. */
-  protected readonly rascunho = linkedSignal(() => this.revisao()?.sugestao ?? '');
-  protected readonly editado = computed(() => this.rascunho().trim() !== (this.revisao()?.sugestao ?? '').trim());
-  protected readonly motivoDaRecusa = signal('');
 
-  protected enviarResposta(): void {
-    const texto = this.rascunho().trim();
-    if (!texto) return;
-    if (this.editado()) this.atendimento.revisar('editar', texto);
-    else this.atendimento.revisar('aprovar');
-  }
-
-  protected decidir(tipo: 'approve' | 'reject'): void {
-    const quantidade = this.acoes()?.acoes.length ?? 0;
-    const motivo = this.motivoDaRecusa().trim() || 'O atendente recusou a ação.';
-    this.atendimento.decidirAcoes(
-      Array.from({ length: quantidade }, () => (tipo === 'approve' ? { type: tipo } : { type: tipo, message: motivo })),
-    );
-    this.motivoDaRecusa.set('');
-  }
-
-  protected argumentos(args: Record<string, unknown>): string {
-    return Object.entries(args)
-      .map(([chave, valor]) => `${chave}: ${typeof valor === 'string' ? valor : JSON.stringify(valor)}`)
-      .join(' · ');
+  protected descrever(args: Record<string, unknown>): string {
+    return argumentos(args)
+      .map(({ chave, valor }) => `${chave}: ${valor}`)
+      .join(', ');
   }
 }

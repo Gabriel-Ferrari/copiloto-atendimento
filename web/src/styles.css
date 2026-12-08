@@ -1,19 +1,21 @@
+/*
+  Três vozes na tela: o cliente (branco), o banco (petróleo) e o que espera o atendente (âmbar tracejado).
+  O âmbar só aparece onde há uma decisão humana pendente.
+*/
 :root {
-  --fundo: #f4f6fa;
+  --papel: #eef2f1;
   --superficie: #ffffff;
-  --borda: #dfe3ea;
-  --texto: #1b2430;
-  --texto-suave: #5b6676;
-  --marca: #1f4fd1;
-  --marca-escura: #183da3;
-  --marca-fundo: #eaf0ff;
-  --ok: #157347;
-  --ok-fundo: #e7f6ee;
-  --alerta-fundo: #fff4e5;
-  --alerta-borda: #f3c27a;
-  --alerta-texto: #7a4500;
+  --borda: #d5dede;
+  --tinta: #15232b;
+  --tinta-suave: #56666f;
+  --banco: #0f5f68;
+  --banco-escuro: #0a464d;
+  --banco-claro: #e3f0f0;
+  --decisao: #995700;
+  --decisao-fundo: #fff7e8;
+  --decisao-borda: #e3ad55;
   --perigo: #b42318;
-  --raio: 0.75rem;
+  --raio: 0.875rem;
   color-scheme: light;
 }
 
@@ -23,11 +25,19 @@
 
 body {
   margin: 0;
-  font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'Public Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   font-size: 15px;
-  line-height: 1.45;
-  color: var(--texto);
-  background: var(--fundo);
+  line-height: 1.5;
+  color: var(--tinta);
+  background: var(--papel);
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-weight: 600;
+  line-height: 1.25;
 }
 
 button,
@@ -39,39 +49,89 @@ input {
 
 button {
   cursor: pointer;
-  padding: 0.5rem 0.9rem;
+  padding: 0.5rem 0.95rem;
   border-radius: 0.5rem;
   border: 1px solid var(--borda);
   background: var(--superficie);
-  color: var(--texto);
+  color: var(--tinta);
+  font-weight: 500;
+  transition:
+    background-color 120ms,
+    border-color 120ms;
+}
+
+button:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--tinta) 35%, var(--borda));
 }
 
 button:disabled {
   cursor: not-allowed;
-  opacity: 0.55;
+  opacity: 0.5;
 }
 
 button.primario {
-  background: var(--marca);
-  border-color: var(--marca);
+  background: var(--banco);
+  border-color: var(--banco);
   color: #fff;
 }
 
 button.primario:hover:not(:disabled) {
-  background: var(--marca-escura);
+  background: var(--banco-escuro);
+  border-color: var(--banco-escuro);
 }
 
 select,
 textarea,
 input {
-  padding: 0.5rem 0.65rem;
+  padding: 0.5rem 0.7rem;
   border-radius: 0.5rem;
   border: 1px solid var(--borda);
   background: var(--superficie);
-  color: var(--texto);
+  color: var(--tinta);
 }
 
 :focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--marca) 45%, transparent);
+  outline: 3px solid color-mix(in srgb, var(--banco) 40%, transparent);
   outline-offset: 2px;
+}
+
+.avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  background: var(--banco-claro);
+  color: var(--banco-escuro);
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+
+.selo {
+  padding: 0.05rem 0.55rem;
+  border-radius: 999px;
+  background: var(--banco-claro);
+  color: var(--banco-escuro);
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.oculto {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }
