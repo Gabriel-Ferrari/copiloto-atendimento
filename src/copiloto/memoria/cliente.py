@@ -6,7 +6,7 @@ decide se repete, atualiza ou é outro assunto. O atendente pode apagar qualquer
 """
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Literal
 from uuid import uuid4
 
@@ -17,6 +17,7 @@ from langgraph.store.base import BaseStore
 from pydantic import BaseModel, Field
 
 from copiloto.agentes import prompts
+from copiloto.agentes.fila import saida_estruturada
 from copiloto.dominio import Contexto
 
 log = logging.getLogger(__name__)
@@ -41,8 +42,8 @@ class Consolidacao(BaseModel):
 Consolidar = Callable[[str, dict[str, str]], Awaitable[Consolidacao]]  # fato novo e os vizinhos, por chave
 
 
-def consolidador(modelo: BaseChatModel) -> Consolidar:
-    estruturado = modelo.with_structured_output(Consolidacao)
+def consolidador(modelo: BaseChatModel, reservas: Sequence[BaseChatModel] = ()) -> Consolidar:
+    estruturado = saida_estruturada(modelo, reservas, Consolidacao)
 
     async def consolidar(fato: str, vizinhos: dict[str, str]) -> Consolidacao:
         guardados = "\n".join(f"- {chave}: {texto}" for chave, texto in vizinhos.items())

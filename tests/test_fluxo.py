@@ -1,12 +1,14 @@
 """O fluxo inteiro do grafo: triagem, especialista, aprovação de ação sensível, revisão e memória."""
 
 from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from copiloto.agentes.triagem import Decisao, Triagem
+from copiloto.grafo.montagem import montar_grafo
 from copiloto.memoria.registro import RegistroDeAcoes
 
-from .conftest import chamada
+from .conftest import ModeloForaDoAr, chamada, modelo
 
 
 def config(thread: str) -> dict:
@@ -115,7 +117,7 @@ async def test_fato_guardado_volta_no_proximo_atendimento(montar, store, ana):
     assert fatos == ["Prefere contato por e-mail."]
 
 
-async def test_mais_de_um_assunto_passa_por_um_especialista_de_cada_vez(montar, ana, monkeypatch):
+async def test_mais_de_um_assunto_passa_por_um_especialista_de_cada_vez(montar, store, ana, monkeypatch):
     async def pix_e_cartoes(self, mensagens):
         return Decisao(("pix", "cartoes"), "modelo", "Limite do Pix e cartões.")
 
@@ -142,6 +144,11 @@ async def test_mais_de_um_assunto_passa_por_um_especialista_de_cada_vez(montar, 
     # o valor veio da consulta do especialista anterior: não vira alerta no rascunho final
     assert pausa.value["alertas"] == []
 
+    await grafo.ainvoke(Command(resume={"acao": "aprovar"}), config("t9"), context=ana)
+    (feedback,) = await store.asearch(("atendentes", "atendente-teste", "feedback"))
+    # a revisão guarda o que foi consultado: é a base para avaliar a fundamentação depois
+    assert [c["ferramenta"] for c in feedback.value["consultas"]] == ["consultar_limites_pix", "listar_cartoes"]
+
 
 async def test_acao_corrigida_roda_com_os_dados_do_atendente(montar, store, banco, ana):
     grafo = montar(
@@ -157,3 +164,24 @@ async def test_acao_corrigida_roda_com_os_dados_do_atendente(montar, store, banc
     assert registro.buscar("c-001", "bloqueio", "1937") is not None
     assert registro.buscar("c-001", "bloqueio", "4821") is None
     assert banco.buscar_cliente("c-001").cartao("4821").status == "ativo"
+
+
+async def test_modelo_fora_do_ar_passa_a_vez_ao_proximo_da_fila(store, banco, ana):
+    reserva = modelo(
+        [
+            chamada("SaidaDaTriagem", categorias=["conta"], motivo="Pergunta sobre o pacote."),  # a triagem
+            AIMessage("Ana, seu pacote é o Essencial."),  # o especialista
+        ]
+    )
+    grafo = montar_grafo(
+        modelo=ModeloForaDoAr(messages=iter(())),
+        reservas=[reserva],
+        banco=banco,
+        store=store,
+        checkpointer=InMemorySaver(),
+    )
+    await grafo.ainvoke({"messages": [HumanMessage("Qual é a tarifa do meu pacote?")]}, config("t10"), context=ana)
+
+    (pausa,) = (await grafo.aget_state(config("t10"))).interrupts
+    assert (pausa.value["destinos"], pausa.value["triagem_por"]) == (["conta"], "modelo")
+    assert pausa.value["sugestao"] == "Ana, seu pacote é o Essencial."

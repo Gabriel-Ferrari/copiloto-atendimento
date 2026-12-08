@@ -42,6 +42,7 @@ RETENTATIVA = RetryPolicy(max_attempts=3, initial_interval=1.0)
 def montar_grafo(
     *,
     modelo: BaseChatModel,
+    reservas: Sequence[BaseChatModel] = (),
     banco: Banco,
     store: BaseStore,
     checkpointer: BaseCheckpointSaver | None = None,
@@ -51,17 +52,22 @@ def montar_grafo(
     especialistas = especialistas or especialistas_do_banco(banco, RegistroDeAcoes(store))
     comuns = [
         ferramenta_conhecimento(store),
-        ferramenta_lembrar(store, consolidador(modelo)),
+        ferramenta_lembrar(store, consolidador(modelo, reservas)),
         *([busca_web] if busca_web else []),
     ]
 
     grafo = StateGraph(Estado, context_schema=Contexto)
     destinos = (*(e.nome for e in especialistas), *RESPOSTAS_FIXAS)
     grafo.add_node(
-        "triagem", no_triagem(Triagem(modelo, especialistas)), destinations=destinos, retry_policy=RETENTATIVA
+        "triagem",
+        no_triagem(Triagem(modelo, especialistas, reservas=reservas)),
+        destinations=destinos,
+        retry_policy=RETENTATIVA,
     )
     for e in especialistas:
-        grafo.add_node(e.nome, no_especialista(criar_agente(modelo, e, comuns, store), banco), retry_policy=RETENTATIVA)
+        grafo.add_node(
+            e.nome, no_especialista(criar_agente(modelo, e, comuns, store, reservas), banco), retry_policy=RETENTATIVA
+        )
     for nome, texto in RESPOSTAS_FIXAS.items():
         grafo.add_node(nome, no_resposta_fixa(texto, banco))
     grafo.add_node("revisao", revisao)

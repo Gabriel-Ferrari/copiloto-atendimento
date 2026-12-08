@@ -4,8 +4,10 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from typing import Any
 
 from langchain.chat_models import init_chat_model
+from langchain_core.language_models import BaseChatModel
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langchain_tavily import TavilySearch
 from langgraph.graph.state import CompiledStateGraph
@@ -30,11 +32,25 @@ class Dependencias:
     login: LoginGoogle | None = None  # None: sem login, todos são o atendente demo
 
 
+def criar_modelo(nome: str, cfg: Configuracoes, **extra: Any) -> BaseChatModel | None:
+    """None quando falta a chave do provedor."""
+    if nome.startswith("anthropic:"):
+        if not cfg.anthropic_api_key:
+            log.warning("Sem ANTHROPIC_API_KEY: %s fica fora da fila de modelos.", nome)
+            return None
+        return init_chat_model(nome, api_key=cfg.anthropic_api_key.get_secret_value(), max_tokens=8192, **extra)
+    # max_retries=1 é "sem retentativa" no SDK do Google: o modelo sem cota passa a vez ao próximo na hora
+    return init_chat_model(
+        nome, google_api_key=cfg.google_api_key.get_secret_value(), max_retries=1, timeout=60, **extra
+    )
+
+
 @asynccontextmanager
 async def abrir_dependencias(cfg: Configuracoes | None = None) -> AsyncIterator[Dependencias]:
     cfg = cfg or Configuracoes()
     chave = cfg.google_api_key.get_secret_value()
-    modelo = init_chat_model(cfg.modelo, google_api_key=chave)
+    nomes = [cfg.modelo, *filter(None, (n.strip() for n in cfg.modelos_reserva.split(",")))]
+    modelo, *reservas = [m for nome in nomes if (m := criar_modelo(nome, cfg))]
     embeddings = GoogleGenerativeAIEmbeddings(
         model=cfg.modelo_embeddings, google_api_key=chave, output_dimensionality=cfg.dimensoes_embeddings
     )
@@ -49,7 +65,10 @@ async def abrir_dependencias(cfg: Configuracoes | None = None) -> AsyncIterator[
             "Persistência: %s. Trechos indexados agora: %d.", "Postgres" if cfg.database_url else "memória", indexados
         )
         banco = BancoEmMemoria.do_arquivo()
-        grafo = montar_grafo(modelo=modelo, banco=banco, store=store, checkpointer=checkpointer, busca_web=busca_web)
+        grafo = montar_grafo(
+            modelo=modelo, reservas=reservas, banco=banco, store=store, checkpointer=checkpointer, busca_web=busca_web
+        )
+        log.info("Fila de modelos: %s.", " > ".join(nomes))
         if not cfg.google_client_id:
             log.warning("Sem GOOGLE_CLIENT_ID: API sem login, todos entram como o atendente demo.")
         login = login_google(cfg.google_client_id) if cfg.google_client_id else None

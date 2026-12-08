@@ -120,6 +120,9 @@ async def revisao(estado: Estado, runtime: Runtime[Contexto]) -> dict:
             "pergunta": estado["messages"][-1].text,
             "sugestao": estado["sugestao"],
             "enviado": enviado,
+            # o que os especialistas leram: a base do LLM-as-judge para dizer se a sugestão tinha fundamento
+            "consultas": estado.get("consultas", []),
+            "alertas": estado.get("alertas", []),
         },
         index=False,
     )

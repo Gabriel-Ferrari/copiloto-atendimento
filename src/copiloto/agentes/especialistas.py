@@ -12,6 +12,7 @@ from langchain.agents import AgentState, create_agent
 from langchain.agents.middleware import (
     HumanInTheLoopMiddleware,
     ModelCallLimitMiddleware,
+    ModelFallbackMiddleware,
     ModelRequest,
     ModelRetryMiddleware,
     dynamic_prompt,
@@ -79,7 +80,11 @@ class EstadoDoEspecialista(AgentState):
 
 
 def criar_agente(
-    modelo: BaseChatModel, especialista: Especialista, comuns: Sequence[BaseTool], store: BaseStore
+    modelo: BaseChatModel,
+    especialista: Especialista,
+    comuns: Sequence[BaseTool],
+    store: BaseStore,
+    reservas: Sequence[BaseChatModel] = (),
 ) -> CompiledStateGraph:
     @dynamic_prompt
     def prompt_com_cliente(request: ModelRequest) -> str:
@@ -92,7 +97,9 @@ def criar_agente(
         middleware=[
             prompt_com_cliente,
             HumanInTheLoopMiddleware(interrupt_on=aprovacao, description_prefix="Ação pede aprovação do atendente"),
-            ModelRetryMiddleware(max_retries=2, on_failure="error"),  # 429 e falhas passageiras do provedor
+            # antes da fila, então por fora dela: se todos os modelos falharem (429 por minuto), tenta a fila de novo
+            ModelRetryMiddleware(max_retries=2, on_failure="error"),
+            *([ModelFallbackMiddleware(*reservas)] if reservas else []),  # um modelo falhou: o próximo responde
             ModelCallLimitMiddleware(run_limit=8, exit_behavior="end"),  # trava de custo contra laço de ferramentas
         ],
         state_schema=EstadoDoEspecialista,

@@ -37,8 +37,10 @@ eles ficam na memória da API até ela reiniciar.
   Google. Com ele, o front manda o token de identidade, e a API confere assinatura, validade e se ele foi emitido para
   este app. O atendente vem do token, nunca do corpo da requisição, e cada um só vê os atendimentos que abriu (o de
   outro responde 404). Sem `GOOGLE_CLIENT_ID`, o "Entrar" não aparece.
-- **Resiliência e custo:** retentativa nos nós e no modelo para 429/500, limite de chamadas por execução e
-  degradação elegante (sem memória, o atendimento segue).
+- **Resiliência e custo:** fila de modelos: quando um falha (cota do dia esgotada, alta demanda), o próximo
+  responde. Primeiro os do nível gratuito do Gemini e, por último, o Claude Haiku 5.5 (pago). Há também retentativa
+  nos nós e no modelo para 429/500, limite de chamadas por execução e degradação elegante (sem memória, o
+  atendimento segue).
 - **Custo e tracing:** cada atendimento soma os tokens do modelo e o custo estimado pela tabela de preços
   (`consumo.py`), que aparecem no painel e em `GET /api/atendimentos/{id}`. Com `LANGSMITH_*` no `.env`, cada
   execução vira um trace no LangSmith, agrupado por atendimento e filtrável por cliente e atendente.
@@ -81,7 +83,7 @@ Os nós do grafo, o laço dentro de cada especialista e uma conversa inteira est
 | Front | `web/` | Angular 22 (signals, zoneless, OnPush), SSE por `fetch` |
 
 **Stack:** Python 3.12, LangGraph 1.2, LangChain 1.5, Gemini (`gemini-3.5-flash-lite` e `gemini-embedding-001`),
-FastAPI, Postgres com pgvector, Angular 22 e uv.
+Claude Haiku 5.5 como reserva e juiz, FastAPI, Postgres com pgvector, Angular 22 e uv.
 
 ## Como rodar
 
@@ -103,6 +105,9 @@ cd web && npm install && npm start   # http://localhost:4200
 
 Para usar o Postgres, descomente `DATABASE_URL` no `.env`. Sem ela, a memória some ao reiniciar.
 
+Com `ANTHROPIC_API_KEY` no `.env`, o Claude Haiku 5.5 entra no fim da fila de modelos e vira o juiz do
+`avaliar_respostas.py`. A ordem da fila fica em `MODELOS_RESERVA` (veja o `.env.example`).
+
 Para ligar o login opcional com o Google:
 1. No [Google Cloud Console](https://console.cloud.google.com/auth/clients), crie um ID do cliente OAuth do tipo
    "Aplicativo da Web", com `http://localhost:4200` e `http://localhost` nas origens JavaScript autorizadas.
@@ -115,7 +120,13 @@ Para ligar o login opcional com o Google:
 uv run pytest                          # fluxo do grafo, API e guardrails, com modelo falso (sem chave, sem custo)
 uv run ruff check . && uv run ruff format --check .
 uv run python evals/avaliar_triagem.py # triagem contra 39 casos de referência, com o modelo de verdade
+uv run python evals/avaliar_respostas.py # outro modelo julga a fundamentação das respostas revisadas
 ```
+
+O `avaliar_respostas.py` usa como base as revisões guardadas no Postgres. Cada uma tem a pergunta, a sugestão, o que
+os especialistas consultaram e o que o atendente fez com a sugestão. O juiz (por padrão o Claude Haiku 5.5, de outro
+provedor que o copiloto) diz se cada afirmação da sugestão se apoia nas consultas, e o relatório cruza o veredito com
+aprovar, editar e descartar. A concordância é um sinal aproximado: uma edição pode ser só de tom.
 
 O CI (`.github/workflows/ci.yml`) roda lint, testes e o build do front a cada push.
 
@@ -130,6 +141,9 @@ O CI (`.github/workflows/ci.yml`) roda lint, testes e o build do front a cada pu
   ferramentas ficam no subgrafo do especialista e aparecem no front pelo stream.
 - **Identidade de fora, sem senha guardada aqui.** O Google autentica; a API só confere o token (chaves públicas
   do Google, emissor, audiência, validade). Trocar por Cognito, com o Google federado, muda só quem confere o token.
+- **Fila de modelos com o pago por último.** O `ModelFallbackMiddleware` nos agentes e o `with_fallbacks` na
+  triagem e na memória passam a vez ao próximo modelo. Os modelos do Gemini rodam sem retentativa própria, para o
+  que está sem cota ceder a vez na hora; a retentativa fica por fora da fila inteira.
 - **Embeddings de 768 dimensões.** O índice HNSW do pgvector aceita até 2000.
 
 ## Próximos passos
@@ -144,7 +158,7 @@ Fácil:
 Médio:
 - [x] Streaming de tokens da sugestão (`stream_mode="messages"`), para o texto aparecer enquanto o modelo escreve.
 - [x] Decisão `edit` na aprovação: o atendente corrige os argumentos antes de a ação rodar.
-- [ ] Avaliar a fundamentação das respostas com LLM-as-judge, usando os descartes e as edições como base.
+- [x] Avaliar a fundamentação das respostas com LLM-as-judge, usando os descartes e as edições como base.
 - [x] Tracing e custo por atendimento (LangSmith ou OpenTelemetry).
 - [x] Autenticação: `atendente_id` vindo do token, não do corpo da requisição.
 - [ ] Clientes por atendente: cada um vê os 3 padrão e os que criou, e só o dono edita ou exclui.

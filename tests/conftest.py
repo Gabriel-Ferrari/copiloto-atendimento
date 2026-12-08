@@ -61,6 +61,13 @@ class ModeloFalso(GenericFakeChatModel):
             yield chunk
 
 
+class ModeloForaDoAr(ModeloFalso):
+    """Sempre falha, como um modelo sem cota no dia ou com alta demanda."""
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        raise RuntimeError("429 RESOURCE_EXHAUSTED")
+
+
 def modelo(respostas: Iterable[AIMessage] = ()) -> ModeloFalso:
     return ModeloFalso(messages=iter(respostas))
 

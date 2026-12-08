@@ -14,6 +14,7 @@ from langchain_core.messages import AnyMessage, SystemMessage
 from pydantic import Field, create_model
 
 from copiloto.agentes.especialistas import Especialista
+from copiloto.agentes.fila import saida_estruturada
 
 SEGURANCA, FORA_DO_ESCOPO, BOAS_VINDAS = "seguranca", "fora_escopo", "boas_vindas"
 
@@ -70,7 +71,11 @@ class Decisao:
 
 class Triagem:
     def __init__(
-        self, modelo: BaseChatModel, especialistas: Sequence[Especialista], regras: Sequence[Regra] = REGRAS_PADRAO
+        self,
+        modelo: BaseChatModel,
+        especialistas: Sequence[Especialista],
+        regras: Sequence[Regra] = REGRAS_PADRAO,
+        reservas: Sequence[BaseChatModel] = (),
     ) -> None:
         opcoes = {e.nome: e.descricao for e in especialistas}
         opcoes[SEGURANCA] = (
@@ -93,7 +98,7 @@ class Triagem:
         )
         self._especialistas = {e.nome for e in especialistas}
         self._regras = tuple(regras)
-        self._classificador = modelo.with_structured_output(Saida)
+        self._classificador = saida_estruturada(modelo, reservas, Saida)
         self._prompt = SystemMessage(
             "Você faz a triagem do atendimento de um banco. Classifique a ÚLTIMA mensagem do cliente "
             "(as anteriores são só contexto) em uma ou mais categorias, uma por assunto:\n"
