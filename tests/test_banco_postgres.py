@@ -8,6 +8,7 @@ from psycopg_pool import ConnectionPool
 
 from copiloto.dados.banco_em_memoria import BancoEmMemoria
 from copiloto.dados.banco_postgres import BancoPostgres
+from copiloto.dominio import ClienteNaoEncontrado, no_escopo
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="sem DATABASE_URL")
 
@@ -26,17 +27,26 @@ def tabela(pool):
         conexao.execute(f"DROP TABLE IF EXISTS {nome}")
 
 
-def test_api_e_worker_veem_o_mesmo_cliente_e_o_mesmo_bloqueio(pool, tabela):
+def test_cada_atendente_ganha_a_sua_copia_e_api_e_worker_veem_o_mesmo_estado(pool, tabela):
     api = BancoPostgres(pool, BancoEmMemoria.do_arquivo(), tabela)
     worker = BancoPostgres(pool, BancoEmMemoria.do_arquivo(), tabela)  # outro processo, mesma tabela
-    assert [c.id for c in api.listar_clientes()] == [c.id for c in BancoEmMemoria.do_arquivo().listar_clientes()]
+    ana_a, ana_b = no_escopo("c-001", "visitante-a"), no_escopo("c-001", "visitante-b")
+    assert [c.id for c in api.listar_clientes("visitante-a")] == [ana_a, "c-002@visitante-a", "c-003@visitante-a"]
 
-    novo = api.criar_cliente("Diego Teste", "Varejo")
+    assert api.buscar_cliente(ana_a).nome == "Ana Souza"  # a API cria a cópia ao abrir o atendimento
+    worker.bloquear_cartao(ana_a, "1937")  # e a ferramenta, no worker, muda a mesma cópia
+    assert api.buscar_cliente(ana_a).cartao("1937").status == "bloqueado"
+    assert api.listar_clientes("visitante-a")[0].cartao("1937").status == "bloqueado"
+    assert worker.buscar_cliente(ana_b).cartao("1937").status == "ativo"  # a Ana de outro atendente é outra
+    with pytest.raises(ClienteNaoEncontrado):
+        api.buscar_cliente(no_escopo(ana_a, "visitante-b"))  # o id de A, no escopo de B, não vira cópia
+
+    novo = api.criar_cliente("Diego Teste", "Varejo", "visitante-a")
     assert worker.buscar_cliente(novo.id).nome == "Diego Teste"
+    assert [c.id for c in worker.listar_clientes("visitante-a")][-1] == novo.id
+    assert novo.id not in [c.id for c in worker.listar_clientes("visitante-b")]
 
-    worker.bloquear_cartao("c-001", "1937")
-    assert api.buscar_cliente("c-001").cartao("1937").status == "bloqueado"
-    # subir de novo não volta os clientes do arquivo por cima do que mudou
-    assert BancoPostgres(pool, BancoEmMemoria.do_arquivo(), tabela).buscar_cliente("c-001").cartao("1937").status == (
+    # subir de novo não volta a cópia ao que está no arquivo
+    assert BancoPostgres(pool, BancoEmMemoria.do_arquivo(), tabela).buscar_cliente(ana_a).cartao("1937").status == (
         "bloqueado"
     )

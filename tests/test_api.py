@@ -15,10 +15,13 @@ from copiloto.api.app import criar_app
 from copiloto.api.login import Atendente, LoginGoogle, TokenInvalido
 from copiloto.api.teto import SEM_TETO, TetoDiario
 from copiloto.dependencias import Dependencias
+from copiloto.dominio import no_escopo
 from copiloto.grafo.montagem import montar_grafo
 from copiloto.memoria.registro import RegistroDeAcoes
 
 from .conftest import chamada, modelo
+
+ANA = no_escopo("c-001", "atendente-demo")  # a Ana de quem chama sem token nem visitante
 
 
 @pytest.fixture
@@ -133,7 +136,7 @@ def test_cria_cliente_com_o_perfil_do_segmento(cliente_http, banco):
     assert (novo["nome"], novo["segmento"]) == ("Diego Alves", "Varejo")
     assert novo in cliente_http.get("/api/clientes").json()
 
-    cliente = banco.buscar_cliente(novo["id"])
+    cliente = banco.buscar_cliente(no_escopo(novo["id"], "atendente-demo"))
     assert (cliente.saldo, cliente.pacote, cliente.transacoes) == (0, "Essencial", [])
     assert [(c.tipo, c.limite) for c in cliente.cartoes] == [("credito", 6000), ("debito", 2000)]  # como a Ana
     assert cliente_http.post("/api/atendimentos", json={"cliente_id": novo["id"]}).status_code == 201
@@ -172,7 +175,7 @@ def test_corrigir_os_dados_da_acao(abrir_http, banco):
             },
         )
         assert recebidos[-2][1]["tipo"] == "revisao"
-        assert banco.buscar_cliente("c-001").cartao("1937").status == "bloqueado"
+        assert banco.buscar_cliente(ANA).cartao("1937").status == "bloqueado"
 
 
 def test_acoes_de_dois_especialistas_chegam_juntas_e_cada_uma_volta_para_o_seu(abrir_http, banco, store, monkeypatch):
@@ -206,8 +209,8 @@ def test_acoes_de_dois_especialistas_chegam_juntas_e_cada_uma_volta_para_o_seu(a
         revisao = dict(eventos(http.post(f"{base}/acoes", json={"decisoes": decisoes})))["pendente"]
         assert revisao["sugestao"] == redigida
 
-    assert RegistroDeAcoes(store).buscar("c-001", "med", "p-2001")  # aprovada: rodou
-    assert banco.buscar_cliente("c-001").cartao("1937").status != "bloqueado"  # recusada: não rodou
+    assert RegistroDeAcoes(store).buscar(ANA, "med", "p-2001")  # aprovada: rodou
+    assert banco.buscar_cliente(ANA).cartao("1937").status != "bloqueado"  # recusada: não rodou
 
 
 def test_passo_da_triagem_diz_quem_espera_quem(abrir_http, monkeypatch):
@@ -226,7 +229,7 @@ def test_passo_da_triagem_diz_quem_espera_quem(abrir_http, monkeypatch):
 
 
 def test_apagar_fato(cliente_http, store):
-    store.put(("clientes", "c-001", "memorias"), "k1", {"fato": "Prefere contato por e-mail."}, index=["fato"])
+    store.put(("clientes", ANA, "memorias"), "k1", {"fato": "Prefere contato por e-mail."}, index=["fato"])
     fatos = cliente_http.get("/api/clientes/c-001/memoria").json()["fatos"]
     assert fatos == [{"chave": "k1", "fato": "Prefere contato por e-mail."}]
 
@@ -285,6 +288,65 @@ def test_cada_navegador_e_um_visitante_com_os_proprios_atendimentos(abrir_http):
         atendimento = http.post("/api/atendimentos", json={"cliente_id": "c-001"}, headers=ana).json()["id"]
         assert http.get(f"/api/atendimentos/{atendimento}", headers=ana).status_code == 200
         assert http.get(f"/api/atendimentos/{atendimento}", headers=bia).status_code == 404
+
+
+def _visitante(headers: dict[str, str]) -> str:
+    return f"visitante-{headers['X-Visitante']}"
+
+
+def test_cada_visitante_tem_a_propria_ana(abrir_http, banco, store):
+    a, b = ({"X-Visitante": str(uuid4())} for _ in range(2))
+    bloqueio = [chamada("bloquear_cartao", final_cartao="4821", motivo="perdi"), AIMessage("Ana, bloqueei o cartão.")]
+    ana_a, ana_b = (no_escopo("c-001", _visitante(v)) for v in (a, b))
+
+    def bloquear(http, quem):
+        criado = http.post("/api/atendimentos", json={"cliente_id": "c-001"}, headers=quem).json()
+        base = f"/api/atendimentos/{criado['id']}"
+        http.post(f"{base}/mensagens", json={"texto": "Perdi meu cartão"}, headers=quem)
+        return eventos(http.post(f"{base}/acoes", json={"decisoes": [{"type": "approve"}]}, headers=quem))
+
+    with abrir_http(bloqueio * 2) as http:
+        bloquear(http, a)
+        assert banco.buscar_cliente(ana_a).cartao("4821").status == "bloqueado"
+        assert banco.buscar_cliente(ana_b).cartao("4821").status == "ativo"  # a Ana de B não mudou
+
+        # se o registro fosse dividido, B leria "já foi bloqueado" com o protocolo de A
+        resultado = next(d for n, d in bloquear(http, b) if n == "passo" and d["etapa"] == "resultado")
+        assert resultado["texto"].startswith("Cartão final 4821 bloqueado.")
+
+    protocolos = {RegistroDeAcoes(store).buscar(ana, "bloqueio", "4821")["protocolo"] for ana in (ana_a, ana_b)}
+    assert len(protocolos) == 2
+
+
+def test_memoria_e_protocolos_nao_vazam_entre_visitantes(cliente_http, store):
+    a, b = ({"X-Visitante": str(uuid4())} for _ in range(2))
+    ana_a = no_escopo("c-001", _visitante(a))
+    store.put(("clientes", ana_a, "memorias"), "k1", {"fato": "Prefere contato por e-mail."}, index=["fato"])
+    RegistroDeAcoes(store).registrar(ana_a, "bloqueio", "4821", motivo="perdi")
+
+    de_a = cliente_http.get("/api/clientes/c-001/memoria", headers=a).json()
+    assert (len(de_a["fatos"]), len(de_a["acoes"])) == (1, 1)
+    assert cliente_http.get("/api/clientes/c-001/memoria", headers=b).json() == {"fatos": [], "acoes": []}
+
+    # trocar o id na URL ou no corpo não alcança a Ana de A
+    assert cliente_http.get(f"/api/clientes/{ana_a}/memoria", headers=b).status_code == 404
+    assert cliente_http.delete("/api/clientes/c-001/memoria/k1", headers=b).status_code == 404
+    assert cliente_http.delete(f"/api/clientes/{ana_a}/memoria/k1", headers=b).status_code == 404
+    assert cliente_http.post("/api/atendimentos", json={"cliente_id": ana_a}, headers=b).status_code == 404
+    assert len(cliente_http.get("/api/clientes/c-001/memoria", headers=a).json()["fatos"]) == 1
+
+
+def test_cliente_criado_so_aparece_para_quem_criou(cliente_http):
+    a, b = ({"X-Visitante": str(uuid4())} for _ in range(2))
+    novo = cliente_http.post("/api/clientes", json={"nome": "Diego Alves", "segmento": "Varejo"}, headers=a).json()
+    padrao = ["c-001", "c-002", "c-003"]
+
+    assert [c["id"] for c in cliente_http.get("/api/clientes", headers=a).json()] == [*padrao, novo["id"]]
+    for outro in (b, {}):  # outro visitante e o atendente demo
+        assert [c["id"] for c in cliente_http.get("/api/clientes", headers=outro).json()] == padrao
+        assert cliente_http.get(f"/api/clientes/{novo['id']}/memoria", headers=outro).status_code == 404
+        assert cliente_http.post("/api/atendimentos", json={"cliente_id": novo["id"]}, headers=outro).status_code == 404
+    assert cliente_http.post("/api/atendimentos", json={"cliente_id": novo["id"]}, headers=a).status_code == 201
 
 
 def test_teto_diario_recusa_antes_de_rodar_o_grafo(abrir_http):

@@ -15,9 +15,9 @@ from copiloto.dominio import Banco, Cartao, Cliente, ClienteNaoEncontrado
 
 
 class BancoPostgres:
-    """Implementa o contrato `Banco` com os dados fictícios guardados no Postgres. Os clientes do arquivo entram na
-    primeira vez; o que muda depois (cliente criado, cartão bloqueado) vale para todos os processos e sobrevive a
-    reinícios. Sem isso, o cartão bloqueado num worker continuaria ativo na API.
+    """Implementa o contrato `Banco` com os dados fictícios guardados no Postgres. Cada atendente ganha a própria cópia
+    de um cliente do arquivo na primeira busca; o que muda depois (cliente criado, cartão bloqueado) vale para todos os
+    processos e sobrevive a reinícios. Sem isso, o cartão bloqueado num worker continuaria ativo na API.
 
     shortcut: chamadas síncronas, que seguram o event loop por alguns milissegundos (as ferramentas do agente já rodam
     numa thread); trocar por psycopg assíncrono se a latência aparecer.
@@ -25,7 +25,7 @@ class BancoPostgres:
 
     def __init__(self, pool: ConnectionPool, semente: BancoEmMemoria, tabela: str = "banco_clientes") -> None:
         self._pool = pool
-        self._semente = semente  # um cliente novo copia pacote, limites e cartões de um do mesmo segmento
+        self._semente = semente  # os clientes do arquivo: as cópias dos atendentes e o perfil de um cliente novo
         self._tabela = sql.Identifier(tabela)
         with pool.connection() as conexao:
             conexao.execute(
@@ -33,30 +33,36 @@ class BancoPostgres:
                     "CREATE TABLE IF NOT EXISTS {} (id text PRIMARY KEY, ordem bigserial, dados jsonb NOT NULL)"
                 ).format(self._tabela)
             )
-            for cliente in semente.listar_clientes():
-                self._inserir(conexao, cliente, se_existir=sql.SQL("DO NOTHING"))
 
-    def listar_clientes(self) -> list[Cliente]:
+    def listar_clientes(self, atendente_id: str) -> list[Cliente]:
+        # shortcut: varre a tabela; com muitos atendentes, criar um índice em split_part(id, '@', 2)
         with self._pool.connection() as conexao:
-            linhas = conexao.execute(sql.SQL("SELECT dados FROM {} ORDER BY ordem").format(self._tabela)).fetchall()
-        return [_cliente(dados) for (dados,) in linhas]
+            linhas = conexao.execute(
+                sql.SQL("SELECT dados FROM {} WHERE split_part(id, '@', 2) = %s ORDER BY ordem").format(self._tabela),
+                (atendente_id,),
+            ).fetchall()
+        return self._semente.com_os_padrao(atendente_id, [_cliente(dados) for (dados,) in linhas])
 
     def buscar_cliente(self, cliente_id: str) -> Cliente:
+        consulta = sql.SQL("SELECT dados FROM {} WHERE id = %s").format(self._tabela)
         with self._pool.connection() as conexao:
-            linha = conexao.execute(
-                sql.SQL("SELECT dados FROM {} WHERE id = %s").format(self._tabela), (cliente_id,)
-            ).fetchone()
+            linha = conexao.execute(consulta, (cliente_id,)).fetchone()
+            if linha is None and (copia := self._semente.copia_do_padrao(cliente_id)):
+                # API e worker podem criar a mesma cópia juntos: fica a primeira, e os dois leem ela
+                self._inserir(conexao, copia, se_existir=sql.SQL("DO NOTHING"))
+                linha = conexao.execute(consulta, (cliente_id,)).fetchone()
         if linha is None:
             raise ClienteNaoEncontrado(cliente_id)
         return _cliente(linha[0])
 
-    def criar_cliente(self, nome: str, segmento: str) -> Cliente:
-        cliente = self._semente.criar_cliente(nome, segmento)
+    def criar_cliente(self, nome: str, segmento: str, atendente_id: str) -> Cliente:
+        cliente = self._semente.novo_cliente(nome, segmento, atendente_id)
         with self._pool.connection() as conexao:
             self._inserir(conexao, cliente, se_existir=sql.SQL("DO NOTHING"))
         return cliente
 
     def bloquear_cartao(self, cliente_id: str, final: str) -> Cartao:
+        self.buscar_cliente(cliente_id)  # cria a cópia do atendente, se for o primeiro uso dela
         with self._pool.connection() as conexao, conexao.transaction():
             # FOR UPDATE: dois workers bloqueando cartões do mesmo cliente não sobrescrevem um ao outro
             linha = conexao.execute(

@@ -70,15 +70,24 @@ class SegmentoDesconhecido(LookupError):
 
 class Banco(Protocol):
     """Acesso aos dados do banco. As ferramentas dependem só deste contrato:
-    trocar a fonte (JSON, API interna, Postgres) não muda nenhuma delas."""
+    trocar a fonte (JSON, API interna, Postgres) não muda nenhuma delas.
 
-    def listar_clientes(self) -> list[Cliente]: ...
+    Cada atendente tem os próprios clientes, com ids de `no_escopo`. Os do arquivo valem para todos, mas cada um
+    ganha a própria cópia deles na primeira busca."""
+
+    def listar_clientes(self, atendente_id: str) -> list[Cliente]: ...
 
     def buscar_cliente(self, cliente_id: str) -> Cliente: ...
 
-    def criar_cliente(self, nome: str, segmento: str) -> Cliente: ...
+    def criar_cliente(self, nome: str, segmento: str, atendente_id: str) -> Cliente: ...
 
     def bloquear_cartao(self, cliente_id: str, final: str) -> Cartao: ...
+
+
+def no_escopo(cliente_id: str, atendente_id: str) -> str:
+    """O id do cliente para um atendente (`c-001@visitante-…`). O banco, a memória e o registro de ações guardam tudo
+    por ele, então o que um atendente faz com a Ana não aparece para outro."""
+    return f"{cliente_id}@{atendente_id}"
 
 
 def brl(valor: Decimal) -> str:

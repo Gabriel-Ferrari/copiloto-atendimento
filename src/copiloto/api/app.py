@@ -17,7 +17,7 @@ from copiloto.api.eventos import config_do, executar, pendencia, retomada
 from copiloto.api.login import ATENDENTE_DEMO, Atendente, TokenInvalido, visitante
 from copiloto.consumo import consumo_do_atendimento
 from copiloto.dependencias import Dependencias, abrir_dependencias
-from copiloto.dominio import Cliente, ClienteNaoEncontrado, Contexto, SegmentoDesconhecido
+from copiloto.dominio import Cliente, ClienteNaoEncontrado, Contexto, SegmentoDesconhecido, no_escopo
 from copiloto.guardrails import mascarar
 from copiloto.memoria.cliente import apagar_lembranca, todas_as_lembrancas
 from copiloto.memoria.registro import RegistroDeAcoes
@@ -69,6 +69,20 @@ async def _sessao(atendimento_id: str, deps: Deps, atendente: Eu) -> Contexto:
 Sessao = Annotated[Contexto, Depends(_sessao)]
 
 
+def _cliente(cliente_id: str, deps: Deps, atendente: Eu) -> str:
+    """O id que o front manda, no escopo de quem pede. Trocar o id na URL não abre o cliente de outro atendente:
+    `c-001@outro` vira `c-001@outro@eu`, que não existe. Cliente criado por outro responde como se não existisse."""
+    cliente_id = no_escopo(cliente_id, atendente.id)
+    try:
+        deps.banco.buscar_cliente(cliente_id)
+    except ClienteNaoEncontrado:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Cliente não encontrado.") from None
+    return cliente_id
+
+
+DoAtendente = Annotated[str, Depends(_cliente)]
+
+
 async def _dentro_do_teto(deps: Deps, atendente: Eu) -> None:
     if motivo := await deps.teto.consumir(deps.store, atendente):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, motivo)
@@ -115,7 +129,8 @@ def _decisao(decisao: e.DecisaoDeAcao, acao: dict[str, Any]) -> dict[str, Any]:
 
 
 def _resumo(cliente: Cliente) -> e.ClienteResumo:
-    return e.ClienteResumo(id=cliente.id, nome=cliente.nome, segmento=cliente.segmento)
+    # o front vê o id sem o escopo: o atendente sai do pedido, nunca do id
+    return e.ClienteResumo(id=cliente.id.partition("@")[0], nome=cliente.nome, segmento=cliente.segmento)
 
 
 @publicas.get("/saude")
@@ -135,20 +150,21 @@ async def quem_sou(atendente: Eu) -> Atendente:
 
 
 @rotas.get("/clientes")
-async def listar_clientes(deps: Deps) -> list[e.ClienteResumo]:
-    return [_resumo(c) for c in deps.banco.listar_clientes()]
+async def listar_clientes(deps: Deps, atendente: Eu) -> list[e.ClienteResumo]:
+    """Os do arquivo e os que este atendente criou."""
+    return [_resumo(c) for c in deps.banco.listar_clientes(atendente.id)]
 
 
 @rotas.post("/clientes", status_code=status.HTTP_201_CREATED)
-async def criar_cliente(corpo: e.NovoCliente, deps: Deps) -> e.ClienteResumo:
+async def criar_cliente(corpo: e.NovoCliente, deps: Deps, atendente: Eu) -> e.ClienteResumo:
     try:
-        return _resumo(deps.banco.criar_cliente(corpo.nome, corpo.segmento))
+        return _resumo(deps.banco.criar_cliente(corpo.nome, corpo.segmento, atendente.id))
     except SegmentoDesconhecido:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Segmento desconhecido.") from None
 
 
 @rotas.get("/clientes/{cliente_id}/memoria")
-async def memoria_do_cliente(cliente_id: str, deps: Deps) -> e.MemoriaDoCliente:
+async def memoria_do_cliente(cliente_id: DoAtendente, deps: Deps) -> e.MemoriaDoCliente:
     return e.MemoriaDoCliente(
         fatos=await todas_as_lembrancas(deps.store, cliente_id),
         acoes=await RegistroDeAcoes(deps.store).listar(cliente_id),
@@ -156,7 +172,7 @@ async def memoria_do_cliente(cliente_id: str, deps: Deps) -> e.MemoriaDoCliente:
 
 
 @rotas.delete("/clientes/{cliente_id}/memoria/{chave}", status_code=status.HTTP_204_NO_CONTENT)
-async def apagar_fato(cliente_id: str, chave: str, deps: Deps) -> None:
+async def apagar_fato(cliente_id: DoAtendente, chave: str, deps: Deps) -> None:
     """Pedido do cliente (LGPD): o fato sai da memória e não volta mais ao prompt."""
     if not await apagar_lembranca(deps.store, cliente_id, chave):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Fato não encontrado.")
@@ -165,12 +181,8 @@ async def apagar_fato(cliente_id: str, chave: str, deps: Deps) -> None:
 
 @rotas.post("/atendimentos", status_code=status.HTTP_201_CREATED)
 async def criar_atendimento(corpo: e.NovoAtendimento, deps: Deps, atendente: Eu) -> e.AtendimentoCriado:
-    try:
-        deps.banco.buscar_cliente(corpo.cliente_id)
-    except ClienteNaoEncontrado:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Cliente não encontrado.") from None
     atendimento_id = str(uuid4())
-    sessao = Contexto(cliente_id=corpo.cliente_id, atendente_id=atendente.id)
+    sessao = Contexto(cliente_id=_cliente(corpo.cliente_id, deps, atendente), atendente_id=atendente.id)
     await deps.store.aput(NS_ATENDIMENTOS, atendimento_id, vars(sessao), index=False)
     return e.AtendimentoCriado(id=atendimento_id)
 
