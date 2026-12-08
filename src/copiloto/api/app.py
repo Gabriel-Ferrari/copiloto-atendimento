@@ -6,7 +6,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Annotated, Any
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, status
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from langchain_core.messages import HumanMessage
@@ -14,7 +14,7 @@ from langgraph.types import Command
 
 from copiloto.api import esquemas as e
 from copiloto.api.eventos import config_do, executar, pendencia
-from copiloto.api.login import ATENDENTE_DEMO, Atendente, TokenInvalido
+from copiloto.api.login import ATENDENTE_DEMO, Atendente, TokenInvalido, visitante
 from copiloto.consumo import consumo_do_atendimento
 from copiloto.dependencias import Dependencias, abrir_dependencias
 from copiloto.dominio import Cliente, ClienteNaoEncontrado, Contexto, SegmentoDesconhecido
@@ -34,11 +34,15 @@ def _deps(request: Request) -> Dependencias:
 Deps = Annotated[Dependencias, Depends(_deps)]
 
 
-def _atendente(deps: Deps, credenciais: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> Atendente:
-    """Login opcional: sem token, o atendente demo. Síncrona de propósito: a primeira conferência de um token busca
-    as chaves do Google, e o FastAPI roda dependências síncronas fora do laço de eventos."""
+def _atendente(
+    deps: Deps,
+    credenciais: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+    x_visitante: Annotated[str | None, Header(description="ID aleatório do navegador, para quem não entrou")] = None,
+) -> Atendente:
+    """Sem token, o visitante deste navegador (ou o demo, sem ID). Síncrona de propósito: a primeira conferência de um
+    token busca as chaves do Google, e o FastAPI roda dependências síncronas fora do laço de eventos."""
     if deps.login is None or credenciais is None:
-        return ATENDENTE_DEMO
+        return visitante(x_visitante) or ATENDENTE_DEMO
     try:
         return deps.login.verificar(credenciais.credentials)
     except TokenInvalido:
@@ -63,6 +67,11 @@ async def _sessao(atendimento_id: str, deps: Deps, atendente: Eu) -> Contexto:
 
 
 Sessao = Annotated[Contexto, Depends(_sessao)]
+
+
+async def _dentro_do_teto(deps: Deps, atendente: Eu) -> None:
+    if motivo := await deps.teto.consumir(deps.store, atendente):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, motivo)
 
 
 async def _pendente(deps: Dependencias, atendimento_id: str) -> dict[str, Any] | None:
@@ -106,6 +115,12 @@ def _decisao(decisao: e.DecisaoDeAcao, acao: dict[str, Any]) -> dict[str, Any]:
 
 def _resumo(cliente: Cliente) -> e.ClienteResumo:
     return e.ClienteResumo(id=cliente.id, nome=cliente.nome, segmento=cliente.segmento)
+
+
+@publicas.get("/saude")
+async def saude() -> dict[str, str]:
+    """Para o health check do load balancer: responde sem tocar no modelo nem no banco."""
+    return {"status": "ok"}
 
 
 @publicas.get("/login")
@@ -177,7 +192,11 @@ async def ver_atendimento(atendimento_id: str, contexto: Sessao, deps: Deps) -> 
 
 @rotas.post("/atendimentos/{atendimento_id}/mensagens", response_class=EventSourceResponse)
 async def enviar_mensagem(
-    atendimento_id: str, corpo: e.NovaMensagem, contexto: Annotated[Contexto, Depends(_esperando(None))], deps: Deps
+    atendimento_id: str,
+    corpo: e.NovaMensagem,
+    contexto: Annotated[Contexto, Depends(_esperando(None))],
+    _: Annotated[None, Depends(_dentro_do_teto)],  # depois do 409: pedido recusado não gasta o teto
+    deps: Deps,
 ) -> AsyncIterable[ServerSentEvent]:
     texto = mascarar(corpo.texto)
     yield ServerSentEvent(data={"autor": "cliente", "texto": texto}, event="mensagem")

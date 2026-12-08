@@ -11,6 +11,8 @@ dependencies = [
     "fastapi>=0.165.2",
     "google-auth[requests]>=2.63.3",
     "langchain>=1.5.2",
+    "langchain-anthropic>=1.9.0",
+    "langchain-aws>=1.10.2",
     "langchain-google-genai>=4.5.4",
     "langchain-tavily>=0.2.18",
     "langgraph>=1.2.25",
@@ -31,6 +33,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "botocore[crt]>=1.44.20",
     "httpx>=0.29.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",

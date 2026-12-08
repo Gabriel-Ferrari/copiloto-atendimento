@@ -45,7 +45,7 @@ export class App implements OnInit {
       const onde = this.botaoGoogle()?.nativeElement;
       if (onde) untracked(() => this.login.mostrarBotao(onde));
     });
-    // trocou de atendente (demo, Google ou de volta ao demo): o atendimento aberto era do anterior
+    // trocou de atendente (visitante, Google ou de volta ao visitante): o atendimento aberto era do anterior
     effect(() => {
       if (!this.atendenteId()) return;
       untracked(() => {

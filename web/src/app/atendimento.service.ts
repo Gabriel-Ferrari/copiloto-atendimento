@@ -124,7 +124,7 @@ export class AtendimentoService {
     this.erro.set(null);
     this.pendente.set(null);
     try {
-      for await (const { evento, dados } of postSse(`/api/atendimentos/${id}/${rota}`, corpo, this.login.token())) {
+      for await (const { evento, dados } of postSse(`/api/atendimentos/${id}/${rota}`, corpo, this.login.cabecalhos())) {
         if (evento === 'mensagem') this.mensagens.update((m) => [...m, dados as MensagemDaConversa]);
         else if (evento === 'texto') this.escrever(dados as PedacoDoRascunho);
         else if (evento === 'passo') this.registrar(dados as Passo);

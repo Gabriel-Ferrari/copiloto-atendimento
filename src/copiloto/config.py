@@ -9,15 +9,20 @@ class Configuracoes(BaseSettings):
 
     google_api_key: SecretStr = Field(validation_alias=AliasChoices("GOOGLE_API_KEY", "GEMINI_API_KEY"))
     tavily_api_key: SecretStr | None = None
-    modelo: str = "google_genai:gemini-3.5-flash-lite"
-    # tentados em ordem quando o anterior falha: os do nível gratuito do Gemini e, por último, o Claude (pago)
+    # o Amazon Nova pelo Bedrock: credenciais da AWS (role da tarefa, ou `aws login` na máquina), sem chave aqui.
+    # Os modelos da Anthropic no Bedrock passam pelo Marketplace, que o plano Free da AWS não libera.
+    modelo: str = "bedrock_converse:global.amazon.nova-2-lite-v1:0"
+    # tentados em ordem quando o anterior falha: os do nível gratuito do Gemini e, por último, o Claude direto (pago)
     modelos_reserva: str = (
-        "google_genai:gemini-3.1-flash-lite,google_genai:gemini-3.8-flash,google_genai:gemini-3.6-flash,"
-        "google_genai:gemini-4-hydrogen,google_genai:gemma-4-31b-it,google_genai:gemma-4-26b-a4b-it,"
-        "anthropic:claude-haiku-5-5"
+        "google_genai:gemini-3.5-flash-lite,google_genai:gemini-3.1-flash-lite,google_genai:gemini-3.8-flash,"
+        "google_genai:gemini-3.6-flash,google_genai:gemini-4-hydrogen,google_genai:gemma-4-31b-it,"
+        "google_genai:gemma-4-26b-a4b-it,anthropic:claude-haiku-5-5"
     )
     anthropic_api_key: SecretStr | None = None  # sem ela, os modelos do Claude ficam fora da fila
     modelo_embeddings: str = "gemini-embedding-001"
     dimensoes_embeddings: int = 768
     database_url: str | None = None
     google_client_id: str | None = None  # sem ele, a API roda sem login
+    # mensagens por dia, no horário de Brasília; vazio é sem teto (o uso local). Na AWS, o link público tem teto.
+    teto_diario_visitantes: int | None = None  # todos os visitantes juntos
+    teto_diario_por_atendente: int | None = None  # cada visitante ou conta Google

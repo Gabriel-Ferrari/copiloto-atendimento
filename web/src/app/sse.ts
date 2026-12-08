@@ -5,7 +5,7 @@ export interface EventoSse {
   dados: unknown;
 }
 
-/** A API recusou o pedido; `status` diz por quê (401: sem login válido). */
+/** A API recusou o pedido; `status` diz por quê (401: login vencido; 429: limite do dia). */
 export class ErroDaApi extends Error {
   constructor(
     readonly status: number,
@@ -15,13 +15,13 @@ export class ErroDaApi extends Error {
   }
 }
 
-export async function* postSse(url: string, corpo: unknown, token?: string | null): AsyncGenerator<EventoSse> {
+export async function* postSse(url: string, corpo: unknown, cabecalhos: Record<string, string>): AsyncGenerator<EventoSse> {
   const resposta = await fetch(url, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
       accept: 'text/event-stream',
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...cabecalhos,
     },
     body: JSON.stringify(corpo),
   });

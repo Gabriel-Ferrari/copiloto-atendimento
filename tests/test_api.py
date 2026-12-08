@@ -2,14 +2,17 @@
 
 import json
 from contextlib import asynccontextmanager, contextmanager
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.store.memory import InMemoryStore
 
 from copiloto.api.app import criar_app
 from copiloto.api.login import Atendente, LoginGoogle, TokenInvalido
+from copiloto.api.teto import SEM_TETO, TetoDiario
 from copiloto.dependencias import Dependencias
 from copiloto.grafo.montagem import montar_grafo
 
@@ -19,11 +22,11 @@ from .conftest import chamada, modelo
 @pytest.fixture
 def abrir_http(store, banco):
     @contextmanager
-    def abrir(respostas=(), login=None):
+    def abrir(respostas=(), login=None, teto=SEM_TETO):
         @asynccontextmanager
         async def falsas():
             grafo = montar_grafo(modelo=modelo(respostas), banco=banco, store=store, checkpointer=InMemorySaver())
-            yield Dependencias(grafo=grafo, banco=banco, store=store, login=login)
+            yield Dependencias(grafo=grafo, banco=banco, store=store, login=login, teto=teto)
 
         with TestClient(criar_app(falsas)) as http:
             yield http
@@ -211,3 +214,35 @@ def test_login_opcional_separa_os_atendimentos(abrir_http):
         assert http.get(base, headers=como("token-joao")).status_code == 404
         assert http.get(base).status_code == 404
         assert http.post(f"{base}/mensagens", json={"texto": "Oi"}, headers=como("token-joao")).status_code == 404
+
+
+def test_cada_navegador_e_um_visitante_com_os_proprios_atendimentos(abrir_http):
+    ana, bia = ({"X-Visitante": str(uuid4())} for _ in range(2))
+    with abrir_http() as http:
+        assert http.get("/api/saude").json() == {"status": "ok"}
+        assert http.get("/api/eu", headers=ana).json()["id"] == f"visitante-{ana['X-Visitante']}"
+        assert http.get("/api/eu", headers={"X-Visitante": "nao-e-uuid"}).json()["id"] == "atendente-demo"
+
+        atendimento = http.post("/api/atendimentos", json={"cliente_id": "c-001"}, headers=ana).json()["id"]
+        assert http.get(f"/api/atendimentos/{atendimento}", headers=ana).status_code == 200
+        assert http.get(f"/api/atendimentos/{atendimento}", headers=bia).status_code == 404
+
+
+def test_teto_diario_recusa_antes_de_rodar_o_grafo(abrir_http):
+    with abrir_http(teto=TetoDiario(visitantes=0)) as http:
+        atendimento = http.post("/api/atendimentos", json={"cliente_id": "c-001"}).json()["id"]
+        resposta = http.post(f"/api/atendimentos/{atendimento}/mensagens", json={"texto": "oi"})
+        assert resposta.status_code == 429
+        assert "limite" in resposta.json()["detail"]
+
+
+async def test_teto_conta_por_atendente_e_por_todos_os_visitantes():
+    store, teto = InMemoryStore(), TetoDiario(visitantes=2, por_atendente=1)
+    ana, bia, caio = (Atendente(f"visitante-{n}", "Visitante") for n in "abc")
+    maria = Atendente("google-1", "Maria")
+
+    assert await teto.consumir(store, ana) is None
+    assert "1 mensagens por dia" in await teto.consumir(store, ana)  # recusada não conta
+    assert await teto.consumir(store, bia) is None
+    assert "demonstração" in await teto.consumir(store, caio)  # visitantes esgotados, mesmo com ID novo
+    assert await teto.consumir(store, maria) is None  # quem entrou com o Google não divide o teto dos visitantes

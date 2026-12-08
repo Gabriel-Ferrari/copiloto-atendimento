@@ -9,7 +9,6 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from langchain.chat_models import init_chat_model
 from langchain_core.messages import HumanMessage
 from langchain_core.rate_limiters import InMemoryRateLimiter
 from langgraph.store.memory import InMemoryStore
@@ -18,6 +17,7 @@ from copiloto.agentes.especialistas import especialistas_do_banco
 from copiloto.agentes.triagem import Triagem
 from copiloto.config import Configuracoes
 from copiloto.dados.banco_em_memoria import BancoEmMemoria
+from copiloto.dependencias import criar_modelo
 from copiloto.memoria.registro import RegistroDeAcoes
 
 CASOS = Path(__file__).with_name("triagem.jsonl")
@@ -25,9 +25,10 @@ CASOS = Path(__file__).with_name("triagem.jsonl")
 
 async def main() -> None:
     cfg = Configuracoes()
-    # o plano gratuito aceita 15 chamadas por minuto: 12 por minuto deixa folga para a tela aberta ao lado
+    # o Gemini gratuito aceita 15 chamadas por minuto: 12 por minuto deixa folga para a tela aberta ao lado
     ritmo = InMemoryRateLimiter(requests_per_second=0.2, max_bucket_size=1)
-    modelo = init_chat_model(cfg.modelo, google_api_key=cfg.google_api_key.get_secret_value(), rate_limiter=ritmo)
+    if (modelo := criar_modelo(cfg.modelo, cfg, rate_limiter=ritmo)) is None:
+        raise SystemExit(f"Falta a chave do provedor de {cfg.modelo}.")
     especialistas = especialistas_do_banco(BancoEmMemoria.do_arquivo(), RegistroDeAcoes(InMemoryStore()))
     triagem = Triagem(modelo, especialistas)
 

@@ -24,8 +24,9 @@ export interface Atendente {
 }
 
 /**
- * Login opcional com a conta Google, sem senha própria. Sem ele, o atendente é o demo. O token do Google fica só em
- * memória e vai em cada pedido à API, que confere e tira dele quem é o atendente.
+ * Login opcional com a conta Google, sem senha própria. Sem ele, o atendente é um visitante: um ID aleatório guardado
+ * neste navegador separa os atendimentos dele. O token do Google fica só em memória e vai em cada pedido à API, que
+ * confere e tira dele quem é o atendente.
  */
 @Injectable({ providedIn: 'root' })
 export class LoginService {
@@ -33,8 +34,9 @@ export class LoginService {
 
   /** null: a API roda sem login com o Google. */
   readonly clientId = signal<string | null>(null);
-  /** Só com o login do Google; sem ele, o atendente é o demo. */
+  /** Só com o login do Google; sem ele, o atendente é o visitante deste navegador. */
   readonly token = signal<string | null>(null);
+  private readonly visitante = visitanteDoNavegador();
   readonly atendente = signal<Atendente | null>(null);
   readonly aviso = signal<string | null>(null);
 
@@ -63,16 +65,22 @@ export class LoginService {
     }
   }
 
-  /** Volta para o modo demo. */
+  /** O que identifica o atendente em cada pedido: o token do Google, se entrou, e sempre o ID do visitante. */
+  cabecalhos(): Record<string, string> {
+    const token = this.token();
+    return { 'x-visitante': this.visitante, ...(token ? { authorization: `Bearer ${token}` } : {}) };
+  }
+
+  /** Volta a ser o visitante deste navegador. */
   sair(): Promise<void> {
     this.token.set(null);
     return this.identificar();
   }
 
-  /** A API recusou o token (vence em 1 hora): volta para o modo demo e avisa. */
+  /** A API recusou o token (vence em 1 hora): sai e avisa. */
   expirou(): void {
     if (!this.token()) return;
-    this.aviso.set('A sessão do Google expirou e você voltou ao modo demo. Entre de novo para ver os seus atendimentos.');
+    this.aviso.set('A sessão do Google expirou e você voltou a ser visitante. Entre de novo para ver os seus atendimentos.');
     this.sair();
   }
 
@@ -91,12 +99,10 @@ export class LoginService {
   }
 }
 
-/** Manda o token em todo pedido do HttpClient. O SSE usa fetch e põe o cabeçalho por conta própria. */
+/** Identifica o atendente em todo pedido do HttpClient. O SSE usa fetch e põe os cabeçalhos por conta própria. */
 export const comToken: HttpInterceptorFn = (pedido, proximo) => {
   const login = inject(LoginService);
-  const token = login.token();
-  const autenticado = token ? pedido.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : pedido;
-  return proximo(autenticado).pipe(
+  return proximo(pedido.clone({ setHeaders: login.cabecalhos() })).pipe(
     tap({ error: (e) => e instanceof HttpErrorResponse && e.status === 401 && login.expirou() }),
   );
 };
@@ -118,4 +124,15 @@ function carregarGis(): Promise<Gis> {
     document.head.append(script);
   });
   return gis;
+}
+
+/** Gerado uma vez e guardado no navegador: limpar os dados do site cria um visitante novo, sem os atendimentos. */
+function visitanteDoNavegador(): string {
+  const chave = 'copiloto.visitante';
+  let id = localStorage.getItem(chave);
+  if (!id) {
+    id = crypto.randomUUID();
+    localStorage.setItem(chave, id);
+  }
+  return id;
 }

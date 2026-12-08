@@ -6,7 +6,7 @@ fez. Para juntar revisões, use o copiloto com o Postgres ligado (DATABASE_URL).
 consultas ficam de fora.
 
     uv run python evals/avaliar_respostas.py
-    uv run python evals/avaliar_respostas.py --limite 40 --modelo google_genai:gemini-3.8-flash --rpm 4
+    uv run python evals/avaliar_respostas.py --limite 40 --modelo google_genai:gemini-3.6-flash
 """
 
 import argparse
@@ -64,9 +64,10 @@ def concorda(acao: str, veredito: str) -> bool:
 async def main() -> None:
     args = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     # de outro provedor que o copiloto (Gemini): evita o juiz favorecer o próprio estilo; custa frações de centavo
-    args.add_argument("--modelo", default="anthropic:claude-haiku-5-5", help="o juiz; melhor que seja outro modelo")
+    # o copiloto responde com o Claude: o juiz é de outra família, para não aprovar o próprio estilo
+    args.add_argument("--modelo", default="google_genai:gemini-3.8-flash", help="o juiz; melhor que seja outro modelo")
     args.add_argument("--limite", type=int, default=15, help="quantas revisões, das mais recentes")
-    args.add_argument("--rpm", type=float, default=30, help="chamadas por minuto (o Flash gratuito aceita 5)")
+    args.add_argument("--rpm", type=float, default=4, help="chamadas por minuto (o Flash gratuito aceita 5)")
     opcoes = args.parse_args()
 
     cfg = Configuracoes()

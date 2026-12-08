@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
+from botocore.config import Config
 from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
@@ -14,6 +15,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.store.base import BaseStore
 
 from copiloto.api.login import LoginGoogle, login_google
+from copiloto.api.teto import SEM_TETO, TetoDiario
 from copiloto.config import Configuracoes
 from copiloto.dados.banco_em_memoria import BancoEmMemoria
 from copiloto.dominio import Banco
@@ -29,11 +31,16 @@ class Dependencias:
     grafo: CompiledStateGraph
     banco: Banco
     store: BaseStore
-    login: LoginGoogle | None = None  # None: sem login, todos são o atendente demo
+    login: LoginGoogle | None = None  # None: sem login, só visitantes
+    teto: TetoDiario = SEM_TETO
 
 
 def criar_modelo(nome: str, cfg: Configuracoes, **extra: Any) -> BaseChatModel | None:
     """None quando falta a chave do provedor."""
+    if nome.startswith("bedrock_converse:"):
+        return init_chat_model(
+            nome, max_tokens=8192, config=Config(retries={"total_max_attempts": 1, "mode": "standard"}), **extra
+        )
     if nome.startswith("anthropic:"):
         if not cfg.anthropic_api_key:
             log.warning("Sem ANTHROPIC_API_KEY: %s fica fora da fila de modelos.", nome)
@@ -72,4 +79,5 @@ async def abrir_dependencias(cfg: Configuracoes | None = None) -> AsyncIterator[
         if not cfg.google_client_id:
             log.warning("Sem GOOGLE_CLIENT_ID: API sem login, todos entram como o atendente demo.")
         login = login_google(cfg.google_client_id) if cfg.google_client_id else None
-        yield Dependencias(grafo=grafo, banco=banco, store=store, login=login)
+        teto = TetoDiario(cfg.teto_diario_visitantes, cfg.teto_diario_por_atendente)
+        yield Dependencias(grafo=grafo, banco=banco, store=store, login=login, teto=teto)
