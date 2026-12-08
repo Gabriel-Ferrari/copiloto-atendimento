@@ -65,7 +65,18 @@ async def _decisoes(atendimento_id: str, corpo: e.DecisoesDeAcoes, deps: Deps) -
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             f"Há {len(acoes)} ações pendentes: mande uma decisão para cada, na mesma ordem.",
         )
-    return [d.model_dump(exclude_none=True) for d in corpo.decisoes]
+    return [_decisao(d, acao) for d, acao in zip(corpo.decisoes, acoes, strict=True)]
+
+
+def _decisao(decisao: e.DecisaoDeAcao, acao: dict[str, Any]) -> dict[str, Any]:
+    if decisao.type != "edit" or decisao.args is None:
+        return decisao.model_dump(exclude_none=True)
+    if extras := sorted(set(decisao.args) - set(acao["args"])):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, f"{acao['nome']} não tem os campos: {', '.join(extras)}."
+        )
+    # o nome vem da ação pendente, nunca do corpo: corrigir os dados não troca a ação
+    return {"type": "edit", "edited_action": {"name": acao["nome"], "args": {**acao["args"], **decisao.args}}}
 
 
 def _resumo(cliente: Cliente) -> e.ClienteResumo:
@@ -138,6 +149,13 @@ async def decidir_acoes(
     decisoes: Annotated[list[dict[str, Any]], Depends(_decisoes)],
     deps: Deps,
 ) -> AsyncIterable[ServerSentEvent]:
+    for d in decisoes:
+        # o modelo continua com a chamada que propôs; a trilha mostra os dados que vão rodar de fato
+        if d["type"] == "edit":
+            corrigida = d["edited_action"]
+            yield ServerSentEvent(
+                data={"etapa": "editada", "nome": corrigida["name"], "args": corrigida["args"]}, event="passo"
+            )
     async for evento in executar(deps.grafo, Command(resume={"decisions": decisoes}), contexto, atendimento_id):
         yield evento
 

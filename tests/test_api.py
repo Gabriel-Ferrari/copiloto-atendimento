@@ -136,3 +136,27 @@ def test_cria_cliente_com_o_perfil_do_segmento(cliente_http, banco):
         {"nome": "D", "segmento": "Varejo"},
     ):
         assert cliente_http.post("/api/clientes", json=invalido).status_code == 422
+
+
+def test_corrigir_os_dados_da_acao(abrir_http, banco):
+    roteiro = [chamada("bloquear_cartao", final_cartao="4821", motivo="perdi"), AIMessage("Ana, bloqueei o 1937.")]
+    with abrir_http(roteiro) as http:
+        base = f"/api/atendimentos/{http.post('/api/atendimentos', json={'cliente_id': 'c-001'}).json()['id']}"
+        http.post(f"{base}/mensagens", json={"texto": "Perdi meu cartão de débito"})
+
+        for invalida in (
+            {"type": "edit"},  # edição sem dados
+            {"type": "approve", "args": {"final_cartao": "1937"}},  # dados fora da edição
+            {"type": "edit", "args": {"cliente_id": "c-002"}},  # campo que a ação não tem
+            {"type": "edit", "args": {"final_cartao": "  "}},
+        ):
+            assert http.post(f"{base}/acoes", json={"decisoes": [invalida]}).status_code == 422
+
+        corrigida = {"type": "edit", "args": {"final_cartao": "1937"}}
+        recebidos = eventos(http.post(f"{base}/acoes", json={"decisoes": [corrigida]}))
+        assert recebidos[0] == (
+            "passo",
+            {"etapa": "editada", "nome": "bloquear_cartao", "args": {"final_cartao": "1937", "motivo": "perdi"}},
+        )
+        assert recebidos[-2][1]["tipo"] == "revisao"
+        assert banco.buscar_cliente("c-001").cartao("1937").status == "bloqueado"

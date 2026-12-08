@@ -16,6 +16,7 @@ export type Passo =
   | { etapa: 'ferramenta'; nome: string; args: Record<string, unknown> }
   | { etapa: 'resultado'; nome: string; texto: string }
   | { etapa: 'sugestao'; especialista: string; proximo: string | null }
+  | { etapa: 'editada'; nome: string; args: Record<string, unknown> }
   | { etapa: 'descartada' };
 
 export interface PendenciaDeRevisao {
@@ -51,8 +52,9 @@ export interface MemoriaDoCliente {
 }
 
 export interface DecisaoDeAcao {
-  type: 'approve' | 'reject';
+  type: 'approve' | 'edit' | 'reject';
   message?: string;
+  args?: Record<string, string>; // na edição, só os campos corrigidos
 }
 
 const ROTULOS: Record<string, string> = {
@@ -97,11 +99,12 @@ export function rotulos(nomes: string[]): string {
   return new Intl.ListFormat('pt-BR', { type: 'conjunction' }).format(nomes.map(rotulo));
 }
 
+export function emTexto(valor: unknown): string {
+  return typeof valor === 'string' ? valor : JSON.stringify(valor);
+}
+
 export function argumentos(args: Record<string, unknown>): { chave: string; valor: string }[] {
-  return Object.entries(args).map(([chave, valor]) => ({
-    chave: rotulo(chave),
-    valor: typeof valor === 'string' ? valor : JSON.stringify(valor),
-  }));
+  return Object.entries(args).map(([chave, valor]) => ({ chave: rotulo(chave), valor: emTexto(valor) }));
 }
 
 export function iniciais(nome: string): string {

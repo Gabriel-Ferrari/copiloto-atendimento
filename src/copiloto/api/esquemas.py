@@ -62,9 +62,19 @@ class DecisaoDeRevisao(BaseModel):
         return self
 
 
+ValorCorrigido = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
 class DecisaoDeAcao(BaseModel):
-    type: Literal["approve", "reject"]
+    type: Literal["approve", "edit", "reject"]
     message: str | None = Field(None, max_length=500)  # na recusa, o motivo que o agente vai ler
+    args: dict[str, ValorCorrigido] | None = Field(None, max_length=10)  # na edição, só os campos corrigidos
+
+    @model_validator(mode="after")
+    def args_so_na_edicao(self) -> Self:
+        if (self.type == "edit") != bool(self.args):
+            raise ValueError("Mande args na edição, e só nela.")
+        return self
 
 
 class DecisoesDeAcoes(BaseModel):

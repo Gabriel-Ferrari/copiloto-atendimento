@@ -138,3 +138,19 @@ async def test_mais_de_um_assunto_passa_por_um_especialista_de_cada_vez(montar, 
     assert [c["ferramenta"] for c in estado.values["consultas"]] == ["consultar_limites_pix", "listar_cartoes"]
     # o valor veio da consulta do especialista anterior: não vira alerta no rascunho final
     assert pausa.value["alertas"] == []
+
+
+async def test_acao_corrigida_roda_com_os_dados_do_atendente(montar, store, banco, ana):
+    grafo = montar(
+        [chamada("bloquear_cartao", final_cartao="4821", motivo="perdi"), AIMessage("Ana, bloqueei o cartão 1937.")]
+    )
+    await grafo.ainvoke({"messages": [HumanMessage("Perdi meu cartão de débito")]}, config("t10"), context=ana)
+    corrigida = {"name": "bloquear_cartao", "args": {"final_cartao": "1937", "motivo": "perdi"}}
+    await grafo.ainvoke(
+        Command(resume={"decisions": [{"type": "edit", "edited_action": corrigida}]}), config("t10"), context=ana
+    )
+
+    registro = RegistroDeAcoes(store)
+    assert registro.buscar("c-001", "bloqueio", "1937") is not None
+    assert registro.buscar("c-001", "bloqueio", "4821") is None
+    assert banco.buscar_cliente("c-001").cartao("4821").status == "ativo"

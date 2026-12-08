@@ -25,6 +25,9 @@
               @if (descrever(p.args); as args) {
                 <small>{{ args }}</small>
               }
+              @if (p.editada) {
+                <small class="editada">Dados corrigidos por você</small>
+              }
               @if (aguardando(p)) {
                 <small class="espera">Esperando a sua aprovação</small>
               }

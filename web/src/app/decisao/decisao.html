@@ -11,9 +11,17 @@
     @for (a of pendencia.acoes; track $index; let i = $index) {
       <div class="acao" [class.aprovada]="escolhas()[i] === 'approve'" [class.recusada]="escolhas()[i] === 'reject'">
         <div class="acao-topo">
-          <strong [id]="'acao-' + i">{{ rotulo(a.nome) }}</strong>
-          @if (varias) {
-            <div class="escolha" role="group" [attr.aria-labelledby]="'acao-' + i">
+          <strong [id]="'acao-' + i">
+            {{ rotulo(a.nome) }}
+            @if (corrigido(i)) {
+              <span class="selo">corrigida</span>
+            }
+          </strong>
+          <div class="escolha" role="group" [attr.aria-labelledby]="'acao-' + i">
+            <button type="button" class="corrigir" (click)="corrigir(i)">
+              {{ edicoes()[i] ? 'Desfazer correção' : 'Corrigir dados' }}
+            </button>
+            @if (varias) {
               <button
                 type="button"
                 class="recusar"
@@ -30,15 +38,29 @@
               >
                 Aprovar
               </button>
-            </div>
-          }
+            }
+          </div>
         </div>
-        <dl>
-          @for (arg of argumentos(a.args); track arg.chave) {
-            <dt>{{ arg.chave }}</dt>
-            <dd>{{ arg.valor }}</dd>
-          }
-        </dl>
+        @if (edicoes()[i]; as edicao) {
+          <div class="correcao">
+            @for (campo of campos(edicao); track campo.chave) {
+              <label [for]="'campo-' + i + '-' + campo.chave">{{ rotulo(campo.chave) }}</label>
+              <input
+                [id]="'campo-' + i + '-' + campo.chave"
+                [value]="campo.valor"
+                [attr.aria-invalid]="!campo.valor.trim()"
+                (input)="mudarCampo(i, campo.chave, $any($event.target).value)"
+              />
+            }
+          </div>
+        } @else {
+          <dl>
+            @for (arg of argumentos(a.args); track arg.chave) {
+              <dt>{{ arg.chave }}</dt>
+              <dd>{{ arg.valor }}</dd>
+            }
+          </dl>
+        }
         @if (!varias || escolhas()[i] === 'reject') {
           <label [for]="'motivo-' + i">
             {{ varias ? 'Motivo da recusa.' : 'Motivo, se recusar.' }} O copiloto lê e ajusta a resposta.
@@ -52,13 +74,23 @@
         <small class="atalho">
           {{ faltam() ? 'Falta decidir ' + faltam() + (faltam() > 1 ? ' ações.' : ' ação.') : 'Tudo decidido.' }}
         </small>
-        <button type="button" class="primario" (click)="confirmar()" [disabled]="atendimento.ocupado() || faltam() > 0">
+        <button
+          type="button"
+          class="primario"
+          (click)="confirmar()"
+          [disabled]="atendimento.ocupado() || faltam() > 0 || bloqueada()"
+        >
           Confirmar decisões
         </button>
       } @else {
         <button type="button" (click)="decidirUnica('reject')" [disabled]="atendimento.ocupado()">Recusar</button>
-        <button type="button" class="primario" (click)="decidirUnica('approve')" [disabled]="atendimento.ocupado()">
-          Aprovar e executar
+        <button
+          type="button"
+          class="primario"
+          (click)="decidirUnica('approve')"
+          [disabled]="atendimento.ocupado() || incompletas()[0]"
+        >
+          {{ corrigido(0) ? 'Aprovar com a correção' : 'Aprovar e executar' }}
         </button>
       }
     </div>

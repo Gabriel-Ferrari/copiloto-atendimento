@@ -125,7 +125,7 @@ Fácil:
 
 Médio:
 - [ ] Streaming de tokens da sugestão (`stream_mode="messages"`), para o texto aparecer enquanto o modelo escreve.
-- [ ] Decisão `edit` na aprovação: o atendente corrige os argumentos antes de a ação rodar.
+- [x] Decisão `edit` na aprovação: o atendente corrige os argumentos antes de a ação rodar.
 - [ ] Avaliar a fundamentação das respostas com LLM-as-judge, usando os descartes e as edições como base.
 - [x] Tracing e custo por atendimento (LangSmith ou OpenTelemetry).
 - [ ] Autenticação: `atendente_id` vindo do token, não do corpo da requisição.

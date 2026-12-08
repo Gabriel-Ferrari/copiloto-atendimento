@@ -85,7 +85,7 @@ def criar_agente(
     def prompt_com_cliente(request: ModelRequest) -> str:
         return f"{prompts.BASE}\n\n{especialista.instrucoes}\n\n{request.state.get('contexto_cliente', '')}"
 
-    aprovacao = {nome: {"allowed_decisions": ["approve", "reject"]} for nome in especialista.sensiveis}
+    aprovacao = {nome: {"allowed_decisions": ["approve", "edit", "reject"]} for nome in especialista.sensiveis}
     return create_agent(
         modelo,
         [*especialista.ferramentas, *comuns],

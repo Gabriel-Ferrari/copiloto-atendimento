@@ -2,8 +2,8 @@ import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/c
 import { AtendimentoService } from '../atendimento.service';
 import { argumentos, iniciais, Passo, rotulo, rotulos } from '../modelos';
 
-type Chamada = Extract<Passo, { etapa: 'ferramenta' }> & { resultado?: string };
-type ItemDaTrilha = Exclude<Passo, { etapa: 'ferramenta' }> | Chamada;
+type Chamada = Extract<Passo, { etapa: 'ferramenta' }> & { resultado?: string; editada?: boolean };
+type ItemDaTrilha = Exclude<Passo, { etapa: 'ferramenta' | 'editada' }> | Chamada;
 
 @Component({
   selector: 'app-painel',
@@ -17,10 +17,18 @@ export class Painel {
   protected readonly rotulos = rotulos;
   protected readonly iniciais = iniciais;
 
-  /** Os passos com cada resultado junto da chamada que o pediu. */
+  /** Os passos com cada resultado junto da chamada que o pediu; a correção do atendente troca os dados dela. */
   protected readonly trilha = computed(() => {
     const itens: ItemDaTrilha[] = [];
     for (const passo of this.atendimento.passos()) {
+      if (passo.etapa === 'editada') {
+        const chamada = itens.find(
+          (i): i is Chamada =>
+            i.etapa === 'ferramenta' && i.nome === passo.nome && i.resultado === undefined && !i.editada,
+        );
+        if (chamada) Object.assign(chamada, { args: passo.args, editada: true });
+        continue;
+      }
       if (passo.etapa === 'resultado') {
         const chamada = itens.find(
           (i): i is Chamada => i.etapa === 'ferramenta' && i.nome === passo.nome && i.resultado === undefined,

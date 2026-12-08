@@ -38,6 +38,8 @@ export class Conversa {
         return `Copiloto: ${rotulo(ultimo.nome)}…`;
       case 'resultado':
         return 'Copiloto: analisando o que encontrou…';
+      case 'editada':
+        return 'Copiloto: executando com os dados corrigidos…';
       case 'sugestao':
         return ultimo.proximo ? `Copiloto: agora ${rotulo(ultimo.proximo)}…` : 'Copiloto: finalizando…';
       default:
