@@ -1,14 +1,22 @@
 """Contratos da API (entrada validada na borda, saída estável para o front)."""
 
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 
 class ClienteResumo(BaseModel):
     id: str
     nome: str
     segmento: str
+
+
+class NovoCliente(BaseModel):
+    # o nome vai para o prompt dos agentes: só letras, espaço, apóstrofo e hífen, sem quebra de linha
+    nome: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80, pattern=r"^[A-Za-zÀ-ÖØ-öø-ÿ' -]+$")
+    ]
+    segmento: str = Field(max_length=40)
 
 
 class NovoAtendimento(BaseModel):

@@ -64,6 +64,10 @@ class ClienteNaoEncontrado(LookupError):
     pass
 
 
+class SegmentoDesconhecido(LookupError):
+    pass
+
+
 class Banco(Protocol):
     """Acesso aos dados do banco. As ferramentas dependem só deste contrato:
     trocar a fonte (JSON, API interna, Postgres) não muda nenhuma delas."""
@@ -71,6 +75,8 @@ class Banco(Protocol):
     def listar_clientes(self) -> list[Cliente]: ...
 
     def buscar_cliente(self, cliente_id: str) -> Cliente: ...
+
+    def criar_cliente(self, nome: str, segmento: str) -> Cliente: ...
 
     def bloquear_cartao(self, cliente_id: str, final: str) -> Cartao: ...
 

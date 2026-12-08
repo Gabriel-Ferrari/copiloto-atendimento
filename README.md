@@ -3,7 +3,8 @@
 Agentes de IA que ajudam um **atendente humano** de banco: leem a mensagem do cliente, consultam os dados e as
 normas, propõem ações e escrevem a resposta. **Nada chega ao cliente nem muda na conta sem o atendente aprovar.**
 
-Banco, clientes e normas são **fictícios** (`src/copiloto/dados/`).
+Banco, clientes e normas são **fictícios** (`src/copiloto/dados/`). Na tela inicial dá para criar outros clientes;
+eles ficam na memória da API até ela reiniciar.
 
 ![Tela do atendimento: conversa à esquerda, passos do copiloto e memória do cliente à direita](docs/tela-atendimento.jpg)
 

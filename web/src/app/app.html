@@ -41,6 +41,49 @@
           </button>
         </li>
       }
+      <li [class.formulario]="criando()">
+        @if (criando()) {
+          <form class="novo" (submit)="criar($event)" (keydown.escape)="criando.set(false)" aria-labelledby="titulo-novo">
+            <h3 id="titulo-novo">Novo cliente</h3>
+            <p>Conta nova, sem saldo nem movimento. Pacote, limites do Pix e cartões seguem um cliente do mesmo segmento.</p>
+            <div class="campos">
+              <label>
+                Nome completo
+                <input
+                  #campoNome
+                  name="nome"
+                  required
+                  minlength="2"
+                  maxlength="80"
+                  pattern="[A-Za-zÀ-ÖØ-öø-ÿ' \-]+"
+                  title="Só letras, espaço, apóstrofo e hífen."
+                  autocomplete="off"
+                />
+              </label>
+              <label>
+                Segmento
+                <select name="segmento">
+                  @for (s of segmentos(); track s) {
+                    <option [value]="s">{{ s }}</option>
+                  }
+                </select>
+              </label>
+            </div>
+            <div class="botoes">
+              <button type="button" (click)="criando.set(false)">Cancelar</button>
+              <button type="submit" class="primario" [disabled]="atendimento.ocupado()">Criar e atender</button>
+            </div>
+          </form>
+        } @else {
+          <button type="button" class="cliente adicionar" (click)="abrirFormulario()" [disabled]="atendimento.ocupado()">
+            <span class="avatar" aria-hidden="true">+</span>
+            <span>
+              <strong>Novo cliente</strong>
+              <small>Criar um cliente fictício</small>
+            </span>
+          </button>
+        }
+      </li>
     </ul>
   </main>
 }

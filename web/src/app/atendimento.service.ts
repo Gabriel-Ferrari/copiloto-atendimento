@@ -58,6 +58,24 @@ export class AtendimentoService {
     }
   }
 
+  /** Cria um cliente fictício e já abre o atendimento dele. Devolve se deu certo. */
+  async criarCliente(nome: string, segmento: string): Promise<boolean> {
+    this.ocupado.set(true);
+    this.erro.set(null);
+    let cliente: ClienteResumo;
+    try {
+      cliente = await firstValueFrom(this.http.post<ClienteResumo>('/api/clientes', { nome, segmento }));
+    } catch {
+      this.erro.set('Não deu para criar o cliente. Use só letras no nome e tente de novo.');
+      return false;
+    } finally {
+      this.ocupado.set(false);
+    }
+    this.clientes.update((todos) => [...todos, cliente]);
+    await this.iniciar(cliente);
+    return true;
+  }
+
   /** Volta para a escolha de cliente. O atendimento anterior continua salvo no servidor. */
   novo(): void {
     this.cliente.set(null);

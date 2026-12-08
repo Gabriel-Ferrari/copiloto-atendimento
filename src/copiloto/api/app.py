@@ -14,7 +14,7 @@ from copiloto.api import esquemas as e
 from copiloto.api.eventos import config_do, executar, pendencia
 from copiloto.consumo import consumo_do_atendimento
 from copiloto.dependencias import Dependencias, abrir_dependencias
-from copiloto.dominio import Cliente, ClienteNaoEncontrado, Contexto
+from copiloto.dominio import Cliente, ClienteNaoEncontrado, Contexto, SegmentoDesconhecido
 from copiloto.guardrails import mascarar
 from copiloto.memoria.cliente import todas_as_lembrancas
 from copiloto.memoria.registro import RegistroDeAcoes
@@ -75,6 +75,14 @@ def _resumo(cliente: Cliente) -> e.ClienteResumo:
 @rotas.get("/clientes")
 async def listar_clientes(deps: Deps) -> list[e.ClienteResumo]:
     return [_resumo(c) for c in deps.banco.listar_clientes()]
+
+
+@rotas.post("/clientes", status_code=status.HTTP_201_CREATED)
+async def criar_cliente(corpo: e.NovoCliente, deps: Deps) -> e.ClienteResumo:
+    try:
+        return _resumo(deps.banco.criar_cliente(corpo.nome, corpo.segmento))
+    except SegmentoDesconhecido:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Segmento desconhecido.") from None
 
 
 @rotas.get("/clientes/{cliente_id}/memoria")

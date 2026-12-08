@@ -120,6 +120,74 @@ h1 {
   font-weight: 400;
 }
 
+.adicionar {
+  border-style: dashed;
+}
+
+.adicionar .avatar {
+  background: transparent;
+  border: 1px dashed var(--banco);
+  color: var(--banco);
+  font-size: 1.25rem;
+}
+
+.formulario {
+  grid-column: 1 / -1;
+}
+
+.novo {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem;
+  border: 1px solid var(--banco);
+  border-radius: var(--raio);
+  background: var(--superficie);
+  text-align: left;
+}
+
+.novo h3 {
+  font-size: 1rem;
+}
+
+.novo p {
+  margin: 0;
+  max-width: none;
+  font-size: 0.875rem;
+}
+
+.campos {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 0.75rem;
+}
+
+.campos label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  color: var(--tinta-suave);
+  font-size: 0.8125rem;
+}
+
+.campos input,
+.campos select {
+  color: var(--tinta);
+  font-size: 1rem;
+}
+
+.novo .botoes {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+@media (max-width: 600px) {
+  .campos {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 900px) {
   .marca p {
     display: none;

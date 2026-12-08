@@ -1,12 +1,14 @@
 """Banco fictício em memória, carregado de um JSON."""
 
 import json
+import random
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
-from copiloto.dominio import Cartao, Cliente, ClienteNaoEncontrado, Transacao
+from copiloto.dominio import Cartao, Cliente, ClienteNaoEncontrado, SegmentoDesconhecido, Transacao
 
 ARQUIVO_PADRAO = Path(__file__).with_name("clientes.json")
 
@@ -14,7 +16,8 @@ ARQUIVO_PADRAO = Path(__file__).with_name("clientes.json")
 class BancoEmMemoria:
     """Implementa o contrato `Banco` com dados fictícios.
 
-    shortcut: as mudanças (bloqueio de cartão) somem ao reiniciar; trocar por um repositório real quando houver.
+    shortcut: as mudanças (bloqueio de cartão, cliente criado) somem ao reiniciar; trocar por um repositório real
+    quando houver.
     """
 
     def __init__(self, clientes: list[Cliente]) -> None:
@@ -33,6 +36,25 @@ class BancoEmMemoria:
             return self._clientes[cliente_id]
         except KeyError:
             raise ClienteNaoEncontrado(cliente_id) from None
+
+    def criar_cliente(self, nome: str, segmento: str) -> Cliente:
+        """Conta nova, sem saldo nem movimento. Pacote, limites do Pix e cartões seguem um cliente do mesmo segmento."""
+        modelo = next((c for c in self._clientes.values() if c.segmento == segmento), None)
+        if modelo is None:
+            raise SegmentoDesconhecido(segmento)
+        finais = random.sample(range(10_000), len(modelo.cartoes))  # sem repetir dentro do mesmo cliente
+        cliente = Cliente(
+            id=f"c-{uuid4().hex[:8]}",  # nunca reaproveita o id de um cliente que sumiu num reinício
+            nome=nome,
+            segmento=segmento,
+            saldo=Decimal(0),
+            pacote=modelo.pacote,
+            limite_pix_diurno=modelo.limite_pix_diurno,
+            limite_pix_noturno=modelo.limite_pix_noturno,
+            cartoes=[Cartao(f"{f:04d}", c.tipo, c.limite) for f, c in zip(finais, modelo.cartoes, strict=True)],
+        )
+        self._clientes[cliente.id] = cliente
+        return cliente
 
     def bloquear_cartao(self, cliente_id: str, final: str) -> Cartao:
         cartao = self.buscar_cliente(cliente_id).cartao(final)
