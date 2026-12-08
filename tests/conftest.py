@@ -72,10 +72,12 @@ class ModeloForaDoAr(ModeloFalso):
 class ModeloPorAssunto(ModeloFalso):
     """Com mais de um assunto, os especialistas rodam em paralelo e a ordem das chamadas varia: cada um tem o próprio
     roteiro, achado pelo assunto que o prompt dá a ele. As outras chamadas (triagem, memória) seguem `messages`.
-    `sistemas` guarda o prompt de sistema que cada assunto recebeu, para conferir o que veio da onda anterior."""
+    `sistemas` guarda o prompt de sistema que cada assunto recebeu, para conferir o que veio da onda anterior;
+    `outros`, o texto das demais chamadas (a redação, por exemplo)."""
 
     roteiros: dict[str, Iterator[AIMessage]]
     sistemas: dict[str, list[str]] = Field(default_factory=dict)
+    outros: list[str] = Field(default_factory=list)
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
         sistema = " ".join(m.text for m in messages if m.type == "system")
@@ -83,6 +85,7 @@ class ModeloPorAssunto(ModeloFalso):
             if f"Você cuida só de {assunto}" in sistema:
                 self.sistemas.setdefault(assunto, []).append(sistema)
                 return ChatResult(generations=[ChatGeneration(message=next(roteiro))])
+        self.outros.append("\n".join(m.text for m in messages))
         return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
 
 

@@ -114,8 +114,8 @@ def no_especialista(assunto: str, agente: CompiledStateGraph, banco: Banco):
     return especialista
 
 
-def no_juntar(redator: Runnable):
-    async def juntar(estado: Estado) -> dict:
+def no_juntar(redator: Runnable, banco: Banco):
+    async def juntar(estado: Estado, runtime: Runtime[Contexto]) -> dict:
         """Espera todos os especialistas e redige uma resposta só, na ordem da triagem: o cliente lê uma voz, sem
         saber que a mensagem foi dividida. Os alertas olham o texto final contra tudo o que foi consultado, então um
         valor que a redação inventar vira alerta como qualquer outro."""
@@ -125,7 +125,9 @@ def no_juntar(redator: Runnable):
         sugestao = "\n\n".join(t for _, t in respostas) or SEM_SUGESTAO
         if len(respostas) > 1:
             try:
-                redigida = await redator.ainvoke(redacao(estado["messages"][-1].text, respostas))
+                # sem o nome, a redação escreve um marcador ("[primeiro nome do cliente]") na saudação
+                nome = banco.buscar_cliente(runtime.context.cliente_id).primeiro_nome
+                redigida = await redator.ainvoke(redacao(estado["messages"][-1].text, respostas, nome))
                 sugestao = redigida.text.strip() or sugestao
             except Exception:  # as respostas coladas soam pior, mas o atendente revisa antes de enviar
                 log.warning("Falha na redação da resposta; seguem as respostas de cada assunto.", exc_info=True)

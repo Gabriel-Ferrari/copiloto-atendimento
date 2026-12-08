@@ -208,6 +208,8 @@ async def test_assunto_que_espera_outro_roda_depois_com_o_resultado_dele(store, 
     assert "já foi respondido" not in m.sistemas["pix"][0]
     (pausa,) = (await grafo.aget_state(config("t11"))).interrupts
     assert pausa.value["destinos"] == ["pix", "conta"]
+    # a redação recebe o nome: sem ele, a saudação sai com um marcador no lugar
+    assert "Primeiro nome do cliente: Ana" in m.outros[-1]
 
 
 async def test_aprovacao_na_primeira_onda_segura_a_segunda(store, banco, ana, monkeypatch):

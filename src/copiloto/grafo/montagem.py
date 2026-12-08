@@ -82,7 +82,7 @@ def montar_grafo(
     for nome, texto in RESPOSTAS_FIXAS.items():
         grafo.add_node(nome, no_resposta_fixa(texto, banco))
     # a redação usa a mesma fila de modelos; se todos falharem, seguem as respostas de cada assunto coladas
-    grafo.add_node("juntar", no_juntar(modelo.with_fallbacks(reservas) if reservas else modelo))
+    grafo.add_node("juntar", no_juntar(modelo.with_fallbacks(reservas) if reservas else modelo, banco))
     grafo.add_node("revisao", revisao)
 
     grafo.add_edge(START, "triagem")

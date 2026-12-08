@@ -78,10 +78,16 @@ Regras:
 - Português do Brasil, cordial e direto. Texto simples, sem markdown: nada de asteriscos, títulos ou listas."""
 
 
-def redacao(pergunta: str, respostas: list[tuple[str, str]]) -> list[tuple[str, str]]:
+def redacao(pergunta: str, respostas: list[tuple[str, str]], primeiro_nome: str) -> list[tuple[str, str]]:
     """O pedido à redação: a mensagem do cliente e a resposta de cada assunto, na ordem da triagem."""
     blocos = "\n\n".join(f"Assunto {assunto}:\n{texto}" for assunto, texto in respostas)
-    return [("system", REDACAO), ("human", f'Mensagem do cliente:\n"""\n{pergunta}\n"""\n\n{blocos}')]
+    return [
+        ("system", REDACAO),
+        (
+            "human",
+            f'Primeiro nome do cliente: {primeiro_nome}\n\nMensagem do cliente:\n"""\n{pergunta}\n"""\n\n{blocos}',
+        ),
+    ]
 
 
 def contexto_do_cliente(cliente: Cliente, lembrancas: list[str], hoje: date | None = None) -> str:
