@@ -13,3 +13,4 @@ class Configuracoes(BaseSettings):
     modelo_embeddings: str = "gemini-embedding-001"
     dimensoes_embeddings: int = 768
     database_url: str | None = None
+    google_client_id: str | None = None  # sem ele, a API roda sem login

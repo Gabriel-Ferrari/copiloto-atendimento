@@ -19,9 +19,12 @@ class NovoCliente(BaseModel):
     segmento: str = Field(max_length=40)
 
 
+class ComoEntrar(BaseModel):
+    google_client_id: str | None  # None: a API roda sem login
+
+
 class NovoAtendimento(BaseModel):
-    cliente_id: str
-    atendente_id: str = Field("atendente-demo", max_length=64)  # shortcut: sem login; vem do token quando houver auth
+    cliente_id: str  # o atendente vem do token, nunca daqui
 
 
 class AtendimentoCriado(BaseModel):

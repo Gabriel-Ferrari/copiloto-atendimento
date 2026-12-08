@@ -11,6 +11,7 @@ from langchain_tavily import TavilySearch
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.store.base import BaseStore
 
+from copiloto.api.login import LoginGoogle, login_google
 from copiloto.config import Configuracoes
 from copiloto.dados.banco_em_memoria import BancoEmMemoria
 from copiloto.dominio import Banco
@@ -26,6 +27,7 @@ class Dependencias:
     grafo: CompiledStateGraph
     banco: Banco
     store: BaseStore
+    login: LoginGoogle | None = None  # None: sem login, todos são o atendente demo
 
 
 @asynccontextmanager
@@ -48,4 +50,7 @@ async def abrir_dependencias(cfg: Configuracoes | None = None) -> AsyncIterator[
         )
         banco = BancoEmMemoria.do_arquivo()
         grafo = montar_grafo(modelo=modelo, banco=banco, store=store, checkpointer=checkpointer, busca_web=busca_web)
-        yield Dependencias(grafo=grafo, banco=banco, store=store)
+        if not cfg.google_client_id:
+            log.warning("Sem GOOGLE_CLIENT_ID: API sem login, todos entram como o atendente demo.")
+        login = login_google(cfg.google_client_id) if cfg.google_client_id else None
+        yield Dependencias(grafo=grafo, banco=banco, store=store, login=login)

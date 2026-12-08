@@ -480,6 +480,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
+    { name = "google-auth", extra = ["requests"] },
     { name = "langchain" },
     { name = "langchain-google-genai" },
     { name = "langchain-tavily" },
@@ -503,6 +504,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.165.2" },
+    { name = "google-auth", extras = ["requests"], specifier = ">=2.63.3" },
     { name = "langchain", specifier = ">=1.5.2" },
     { name = "langchain-google-genai", specifier = ">=4.5.4" },
     { name = "langchain-tavily", specifier = ">=0.2.18" },

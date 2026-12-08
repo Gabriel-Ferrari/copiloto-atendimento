@@ -33,6 +33,10 @@ eles ficam na memória da API até ela reiniciar.
   - as ferramentas leem o cliente da sessão, nunca do modelo;
   - uma fonte citada que não veio da base aparece como alerta para o atendente;
   - um prazo ou valor que não veio de nenhuma consulta também ("7 dias úteis" quando a norma diz "até 7 dias").
+- **Login com o Google, sem senha própria:** o front manda o token de identidade do Google, e a API confere
+  assinatura, validade e se ele foi emitido para este app. O atendente vem do token, nunca do corpo da requisição, e
+  cada um só vê os atendimentos que abriu (o de outro responde 404). Sem `GOOGLE_CLIENT_ID`, roda sem login, com
+  todos como atendente demo.
 - **Resiliência e custo:** retentativa nos nós e no modelo para 429/500, limite de chamadas por execução e
   degradação elegante (sem memória, o atendimento segue).
 - **Custo e tracing:** cada atendimento soma os tokens do modelo e o custo estimado pela tabela de preços
@@ -99,6 +103,12 @@ cd web && npm install && npm start   # http://localhost:4200
 
 Para usar o Postgres, descomente `DATABASE_URL` no `.env`. Sem ela, a memória some ao reiniciar.
 
+Para ligar o login com o Google:
+1. No [Google Cloud Console](https://console.cloud.google.com/auth/clients), crie um ID do cliente OAuth do tipo
+   "Aplicativo da Web", com `http://localhost:4200` e `http://localhost` nas origens JavaScript autorizadas.
+   Com o app em modo de teste, inclua as contas que vão entrar como usuários de teste.
+2. Ponha o ID em `GOOGLE_CLIENT_ID` no `.env` e reinicie a API.
+
 ## Testes e avaliação
 
 ```bash
@@ -118,6 +128,8 @@ O CI (`.github/workflows/ci.yml`) roda lint, testes e o build do front a cada pu
 - **Antes do `interrupt()`, só leitura.** Ao retomar, o nó roda de novo desde o início; efeitos vêm depois da decisão.
 - **Agente dentro do nó.** A conversa com o cliente guarda só mensagens dele e respostas enviadas; o raciocínio e as
   ferramentas ficam no subgrafo do especialista e aparecem no front pelo stream.
+- **Identidade de fora, sem senha guardada aqui.** O Google autentica; a API só confere o token (chaves públicas
+  do Google, emissor, audiência, validade). Trocar por Cognito, com o Google federado, muda só quem confere o token.
 - **Embeddings de 768 dimensões.** O índice HNSW do pgvector aceita até 2000.
 
 ## Próximos passos
@@ -134,7 +146,8 @@ Médio:
 - [x] Decisão `edit` na aprovação: o atendente corrige os argumentos antes de a ação rodar.
 - [ ] Avaliar a fundamentação das respostas com LLM-as-judge, usando os descartes e as edições como base.
 - [x] Tracing e custo por atendimento (LangSmith ou OpenTelemetry).
-- [ ] Autenticação: `atendente_id` vindo do token, não do corpo da requisição.
+- [x] Autenticação: `atendente_id` vindo do token, não do corpo da requisição.
+- [ ] Clientes por atendente: cada um vê os 3 padrão e os que criou, e só o dono edita ou exclui.
 - [x] Memória: consolidar fatos repetidos ou contraditórios e permitir que o atendente apague um fato (LGPD).
 
 Avançado:

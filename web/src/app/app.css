@@ -14,8 +14,34 @@
   border-bottom: 1px solid var(--borda);
 }
 
-.topo > button {
+.acoes-topo {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.acoes-topo button {
   white-space: nowrap;
+}
+
+.conta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--tinta-suave);
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+.conta .avatar {
+  width: 1.75rem;
+  height: 1.75rem;
+  font-size: 0.75rem;
+}
+
+.botao-google {
+  min-height: 44px;
+  margin-top: 1rem;
 }
 
 .marca {

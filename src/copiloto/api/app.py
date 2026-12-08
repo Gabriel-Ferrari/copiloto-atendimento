@@ -7,12 +7,14 @@ from typing import Annotated, Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from langchain_core.messages import HumanMessage
 from langgraph.types import Command
 
 from copiloto.api import esquemas as e
 from copiloto.api.eventos import config_do, executar, pendencia
+from copiloto.api.login import ATENDENTE_DEMO, Atendente, TokenInvalido
 from copiloto.consumo import consumo_do_atendimento
 from copiloto.dependencias import Dependencias, abrir_dependencias
 from copiloto.dominio import Cliente, ClienteNaoEncontrado, Contexto, SegmentoDesconhecido
@@ -21,8 +23,8 @@ from copiloto.memoria.cliente import apagar_lembranca, todas_as_lembrancas
 from copiloto.memoria.registro import RegistroDeAcoes
 
 NS_ATENDIMENTOS = ("atendimentos",)
-rotas = APIRouter(prefix="/api")
 log = logging.getLogger(__name__)
+bearer = HTTPBearer(auto_error=False, description="ID token do Google (Sign in with Google)")
 
 
 def _deps(request: Request) -> Dependencias:
@@ -32,9 +34,32 @@ def _deps(request: Request) -> Dependencias:
 Deps = Annotated[Dependencias, Depends(_deps)]
 
 
-async def _sessao(atendimento_id: str, deps: Deps) -> Contexto:
+def _atendente(deps: Deps, credenciais: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> Atendente:
+    """Síncrona de propósito: a primeira conferência de um token busca as chaves do Google, e o FastAPI roda
+    dependências síncronas fora do laço de eventos."""
+    if deps.login is None:
+        return ATENDENTE_DEMO
+    if credenciais is None:
+        raise _nao_autenticado("Entre com a sua conta Google.")
+    try:
+        return deps.login.verificar(credenciais.credentials)
+    except TokenInvalido:
+        raise _nao_autenticado("A sessão expirou ou é inválida. Entre de novo.") from None
+
+
+def _nao_autenticado(mensagem: str) -> HTTPException:
+    return HTTPException(status.HTTP_401_UNAUTHORIZED, mensagem, headers={"WWW-Authenticate": "Bearer"})
+
+
+Eu = Annotated[Atendente, Depends(_atendente)]
+publicas = APIRouter(prefix="/api")
+rotas = APIRouter(prefix="/api", dependencies=[Depends(_atendente)])  # todo o resto exige login
+
+
+async def _sessao(atendimento_id: str, deps: Deps, atendente: Eu) -> Contexto:
     item = await deps.store.aget(NS_ATENDIMENTOS, atendimento_id)
-    if item is None:
+    # atendimento de outro atendente responde como se não existisse
+    if item is None or item.value["atendente_id"] != atendente.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Atendimento não encontrado.")
     return Contexto(**item.value)
 
@@ -85,6 +110,16 @@ def _resumo(cliente: Cliente) -> e.ClienteResumo:
     return e.ClienteResumo(id=cliente.id, nome=cliente.nome, segmento=cliente.segmento)
 
 
+@publicas.get("/login")
+async def como_entrar(deps: Deps) -> e.ComoEntrar:
+    return e.ComoEntrar(google_client_id=deps.login.client_id if deps.login else None)
+
+
+@rotas.get("/eu")
+async def quem_sou(atendente: Eu) -> Atendente:
+    return atendente
+
+
 @rotas.get("/clientes")
 async def listar_clientes(deps: Deps) -> list[e.ClienteResumo]:
     return [_resumo(c) for c in deps.banco.listar_clientes()]
@@ -115,13 +150,13 @@ async def apagar_fato(cliente_id: str, chave: str, deps: Deps) -> None:
 
 
 @rotas.post("/atendimentos", status_code=status.HTTP_201_CREATED)
-async def criar_atendimento(corpo: e.NovoAtendimento, deps: Deps) -> e.AtendimentoCriado:
+async def criar_atendimento(corpo: e.NovoAtendimento, deps: Deps, atendente: Eu) -> e.AtendimentoCriado:
     try:
         deps.banco.buscar_cliente(corpo.cliente_id)
     except ClienteNaoEncontrado:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Cliente não encontrado.") from None
     atendimento_id = str(uuid4())
-    sessao = Contexto(cliente_id=corpo.cliente_id, atendente_id=corpo.atendente_id)
+    sessao = Contexto(cliente_id=corpo.cliente_id, atendente_id=atendente.id)
     await deps.store.aput(NS_ATENDIMENTOS, atendimento_id, vars(sessao), index=False)
     return e.AtendimentoCriado(id=atendimento_id)
 
@@ -191,6 +226,7 @@ def criar_app(
             yield
 
     app = FastAPI(title="Copiloto de atendimento", lifespan=ciclo_de_vida)
+    app.include_router(publicas)
     app.include_router(rotas)
     return app
 

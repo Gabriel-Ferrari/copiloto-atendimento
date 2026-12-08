@@ -9,6 +9,7 @@ from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 from copiloto.api.app import criar_app
+from copiloto.api.login import Atendente, LoginGoogle, TokenInvalido
 from copiloto.dependencias import Dependencias
 from copiloto.grafo.montagem import montar_grafo
 
@@ -18,11 +19,11 @@ from .conftest import chamada, modelo
 @pytest.fixture
 def abrir_http(store, banco):
     @contextmanager
-    def abrir(respostas=()):
+    def abrir(respostas=(), login=None):
         @asynccontextmanager
         async def falsas():
             grafo = montar_grafo(modelo=modelo(respostas), banco=banco, store=store, checkpointer=InMemorySaver())
-            yield Dependencias(grafo=grafo, banco=banco, store=store)
+            yield Dependencias(grafo=grafo, banco=banco, store=store, login=login)
 
         with TestClient(criar_app(falsas)) as http:
             yield http
@@ -182,3 +183,31 @@ def test_rascunho_chega_em_pedacos_enquanto_o_modelo_escreve(abrir_http):
     assert len(pedacos) > 1
     assert {p["especialista"] for p in pedacos} == {"cartoes"}
     assert "".join(p["texto"] for p in pedacos) == dict(recebidos)["pendente"]["sugestao"]
+
+
+def test_login_google_separa_os_atendimentos(abrir_http):
+    atendentes = {"token-maria": Atendente("google-1", "Maria"), "token-joao": Atendente("google-2", "João")}
+
+    def verificar(token):
+        if token not in atendentes:
+            raise TokenInvalido
+        return atendentes[token]
+
+    def como(token):
+        return {"Authorization": f"Bearer {token}"}
+
+    with abrir_http(login=LoginGoogle("cliente-teste", verificar)) as http:
+        assert http.get("/api/login").json() == {"google_client_id": "cliente-teste"}  # público: o front precisa dele
+        assert http.get("/api/clientes").status_code == 401
+        assert http.get("/api/clientes", headers=como("token-falso")).status_code == 401
+        assert http.get("/api/eu", headers=como("token-maria")).json() == {"id": "google-1", "nome": "Maria"}
+
+        # o atendente vem do token, mesmo que o corpo diga outro
+        corpo = {"cliente_id": "c-001", "atendente_id": "google-2"}
+        criado = http.post("/api/atendimentos", json=corpo, headers=como("token-maria")).json()
+        base = f"/api/atendimentos/{criado['id']}"
+        assert http.get(base, headers=como("token-maria")).status_code == 200
+        assert (
+            http.get(base, headers=como("token-joao")).status_code == 404
+        )  # de outro atendente: como se não existisse
+        assert http.post(f"{base}/mensagens", json={"texto": "Oi"}, headers=como("token-joao")).status_code == 404

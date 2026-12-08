@@ -3,15 +3,18 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  effect,
   ElementRef,
   inject,
   Injector,
   OnInit,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { AtendimentoService } from './atendimento.service';
 import { Conversa } from './conversa/conversa';
+import { LoginService } from './login.service';
 import { iniciais } from './modelos';
 import { Painel } from './painel/painel';
 
@@ -24,15 +27,35 @@ import { Painel } from './painel/painel';
 })
 export class App implements OnInit {
   protected readonly atendimento = inject(AtendimentoService);
+  protected readonly login = inject(LoginService);
   protected readonly iniciais = iniciais;
   private readonly injector = inject(Injector);
 
   protected readonly criando = signal(false);
   protected readonly segmentos = computed(() => [...new Set(this.atendimento.clientes().map((c) => c.segmento))]);
   private readonly campoNome = viewChild<ElementRef<HTMLInputElement>>('campoNome');
+  private readonly botaoGoogle = viewChild<ElementRef<HTMLElement>>('botaoGoogle');
+
+  constructor() {
+    // a tela de entrada apareceu: o Google desenha o botão nela
+    effect(() => {
+      const onde = this.botaoGoogle()?.nativeElement;
+      if (onde) untracked(() => this.login.mostrarBotao(onde));
+    });
+    // entrou (ou a API roda sem login): carrega os clientes
+    effect(() => {
+      if (this.login.atendente()) untracked(() => this.atendimento.carregarClientes());
+    });
+  }
 
   ngOnInit(): void {
-    this.atendimento.carregarClientes();
+    this.login.carregar();
+  }
+
+  /** Outra pessoa pode entrar em seguida: o atendimento aberto sai da tela (continua salvo no servidor). */
+  protected sair(): void {
+    this.atendimento.novo();
+    this.login.sair();
   }
 
   protected abrirFormulario(): void {

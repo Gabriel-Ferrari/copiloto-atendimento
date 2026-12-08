@@ -12,12 +12,14 @@ import {
   PedacoDoRascunho,
   Pendencia,
 } from './modelos';
-import { postSse } from './sse';
+import { LoginService } from './login.service';
+import { ErroDaApi, postSse } from './sse';
 
 /** Estado do atendimento em signals. Os componentes só leem os signals e chamam os métodos. */
 @Injectable({ providedIn: 'root' })
 export class AtendimentoService {
   private readonly http = inject(HttpClient);
+  private readonly login = inject(LoginService);
 
   readonly clientes = signal<ClienteResumo[]>([]);
   readonly cliente = signal<ClienteResumo | null>(null);
@@ -122,7 +124,7 @@ export class AtendimentoService {
     this.erro.set(null);
     this.pendente.set(null);
     try {
-      for await (const { evento, dados } of postSse(`/api/atendimentos/${id}/${rota}`, corpo)) {
+      for await (const { evento, dados } of postSse(`/api/atendimentos/${id}/${rota}`, corpo, this.login.token())) {
         if (evento === 'mensagem') this.mensagens.update((m) => [...m, dados as MensagemDaConversa]);
         else if (evento === 'texto') this.escrever(dados as PedacoDoRascunho);
         else if (evento === 'passo') this.registrar(dados as Passo);
@@ -131,7 +133,8 @@ export class AtendimentoService {
         else if (evento === 'erro') this.erro.set((dados as { mensagem: string }).mensagem);
       }
     } catch (e) {
-      this.erro.set(e instanceof Error ? e.message : 'Falha de conexão com a API.');
+      if (e instanceof ErroDaApi && e.status === 401) this.login.expirou();
+      else this.erro.set(e instanceof Error ? e.message : 'Falha de conexão com a API.');
     } finally {
       this.ocupado.set(false);
       await this.atualizarMemoria();

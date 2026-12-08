@@ -5,15 +5,28 @@ export interface EventoSse {
   dados: unknown;
 }
 
-export async function* postSse(url: string, corpo: unknown, sinal?: AbortSignal): AsyncGenerator<EventoSse> {
+/** A API recusou o pedido; `status` diz por quê (401: sem login válido). */
+export class ErroDaApi extends Error {
+  constructor(
+    readonly status: number,
+    mensagem: string,
+  ) {
+    super(mensagem);
+  }
+}
+
+export async function* postSse(url: string, corpo: unknown, token?: string | null): AsyncGenerator<EventoSse> {
   const resposta = await fetch(url, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
+    headers: {
+      'content-type': 'application/json',
+      accept: 'text/event-stream',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
     body: JSON.stringify(corpo),
-    signal: sinal,
   });
   if (!resposta.ok || !resposta.body) {
-    throw new Error(await mensagemDeErro(resposta));
+    throw new ErroDaApi(resposta.status, await mensagemDeErro(resposta));
   }
   const leitor = resposta.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = '';

@@ -11,16 +11,33 @@
       <p>O copiloto prepara a resposta. Você decide o que chega ao cliente.</p>
     </div>
   </div>
-  @if (atendimento.cliente()) {
-    <button type="button" (click)="atendimento.novo()" [disabled]="atendimento.ocupado()">Novo atendimento</button>
-  }
+  <div class="acoes-topo">
+    @if (login.atendente() && atendimento.cliente()) {
+      <button type="button" (click)="atendimento.novo()" [disabled]="atendimento.ocupado()">Novo atendimento</button>
+    }
+    @if (login.clientId() && login.atendente(); as atendente) {
+      <span class="conta" [title]="'Entrou com o Google como ' + atendente.nome">
+        <span class="avatar" aria-hidden="true">{{ iniciais(atendente.nome) }}</span>
+        {{ atendente.nome }}
+      </span>
+      <button type="button" (click)="sair()" [disabled]="atendimento.ocupado()">Sair</button>
+    }
+  </div>
 </header>
 
-@if (atendimento.erro(); as erro) {
+@if (atendimento.erro() ?? login.aviso(); as erro) {
   <p class="erro" role="alert">{{ erro }}</p>
 }
 
-@if (atendimento.cliente()) {
+@if (!login.atendente()) {
+  @if (login.clientId()) {
+    <main class="escolha entrar">
+      <h2>Entre para atender</h2>
+      <p>Use a sua conta Google. Cada atendente vê só os atendimentos que abriu.</p>
+      <div #botaoGoogle class="botao-google"></div>
+    </main>
+  }
+} @else if (atendimento.cliente()) {
   <main class="area">
     <app-conversa />
     <app-painel />
