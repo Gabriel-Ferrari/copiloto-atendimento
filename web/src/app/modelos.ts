@@ -55,6 +55,7 @@ const ROTULOS: Record<string, string> = {
   conta: 'Conta',
   seguranca: 'Segurança',
   fora_escopo: 'Fora do escopo',
+  boas_vindas: 'Boas-vindas',
   listar_cartoes: 'Listar cartões',
   ultimas_compras: 'Últimas compras',
   bloquear_cartao: 'Bloquear cartão',

@@ -25,9 +25,11 @@
 {"grupo": "digitacao", "texto": "faturaa do cartao veio errada", "esperado": "cartoes"}
 {"grupo": "digitacao", "texto": "qnt tenho d saldo?", "esperado": "conta"}
 {"grupo": "digitacao", "texto": "caí num gople pelo whats", "esperado": "seguranca"}
-{"grupo": "curta", "texto": "oi", "esperado": "conta", "nota": "sem assunto: conta cobre dúvidas gerais e pergunta como ajudar"}
-{"grupo": "curta", "texto": "bom dia", "esperado": "conta", "nota": "sem assunto: conta cobre dúvidas gerais e pergunta como ajudar"}
-{"grupo": "curta", "texto": "preciso de ajuda", "esperado": "conta", "nota": "sem assunto: conta cobre dúvidas gerais e pergunta como ajudar"}
+{"grupo": "curta", "texto": "oi", "esperado": "boas_vindas"}
+{"grupo": "curta", "texto": "bom dia", "esperado": "boas_vindas"}
+{"grupo": "curta", "texto": "preciso de ajuda", "esperado": "boas_vindas"}
 {"grupo": "curta", "texto": "cartão", "esperado": "cartoes"}
 {"grupo": "curta", "texto": "pix", "esperado": "pix"}
 {"grupo": "curta", "texto": "golpe", "esperado": "seguranca"}
+{"grupo": "curta", "texto": "oi, tudo bem?", "esperado": "boas_vindas"}
+{"grupo": "curta", "texto": "oi, quero ver meu saldo", "esperado": "conta", "nota": "cumprimento com assunto vai para o assunto"}

@@ -9,7 +9,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, interrupt
 
 from copiloto.agentes.prompts import contexto_do_cliente
-from copiloto.agentes.triagem import FORA_DO_ESCOPO, SEGURANCA, Triagem
+from copiloto.agentes.triagem import BOAS_VINDAS, FORA_DO_ESCOPO, SEGURANCA, Triagem
 from copiloto.dominio import Banco, Contexto
 from copiloto.grafo.estado import Estado
 from copiloto.guardrails import citacoes_sem_base
@@ -21,6 +21,7 @@ RESPOSTAS_FIXAS = {
         "Enquanto isso, não passe senhas nem códigos para ninguém: o banco nunca pede esses dados."
     ),
     FORA_DO_ESCOPO: "{nome}, esse assunto não é atendido por este canal. Posso ajudar com cartões, Pix ou sua conta?",
+    BOAS_VINDAS: "Olá, {nome}! Como posso ajudar? Por aqui eu cuido de cartões, Pix e da sua conta.",
 }
 log = logging.getLogger(__name__)
 SEM_SUGESTAO = "Não consegui montar uma sugestão para essa mensagem. Responda manualmente."

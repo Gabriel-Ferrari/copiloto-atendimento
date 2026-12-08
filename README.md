@@ -40,8 +40,9 @@ flowchart LR
     T --> K[Conta]
     T --> S[Segurança<br/>resposta fixa]
     T --> F[Fora do escopo<br/>resposta fixa]
+    T --> B[Boas-vindas<br/>resposta fixa]
     C & P & K -. ação sensível .-> H[[Atendente aprova a ação]]
-    C & P & K & S & F --> R[[Atendente revisa a resposta]]
+    C & P & K & S & F & B --> R[[Atendente revisa a resposta]]
     R --> E([Resposta ao cliente])
 ```
 

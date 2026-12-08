@@ -15,12 +15,13 @@ flowchart TD
     subgraph fixas ["Respostas fixas: sem modelo"]
         seguranca[seguranca]
         fora_escopo[fora_escopo]
+        boas_vindas[boas_vindas]
     end
 
     inicio(["Mensagem do cliente<br/>(a API já mascarou CPF e cartão)"]) --> triagem
     triagem{{"triagem<br/>regras primeiro, o modelo só se nenhuma casar<br/>escolhe o destino com Command(goto)"}}
-    triagem -.-> cartoes & pix & conta & seguranca & fora_escopo
-    cartoes & pix & conta & seguranca & fora_escopo --> revisao
+    triagem -.-> cartoes & pix & conta & seguranca & fora_escopo & boas_vindas
+    cartoes & pix & conta & seguranca & fora_escopo & boas_vindas --> revisao
     revisao[["revisao<br/>interrupt(): o atendente aprova, edita ou descarta"]]
     revisao --> fim(["A resposta entra na conversa<br/>e a decisão vira feedback no store"])
 ```

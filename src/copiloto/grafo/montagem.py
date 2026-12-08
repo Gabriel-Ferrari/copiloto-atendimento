@@ -1,6 +1,6 @@
 """Monta o grafo do atendimento:
 
-    START → triagem → (cartoes | pix | conta | seguranca | fora_escopo) → revisao → END
+    START → triagem → (cartoes | pix | conta | seguranca | fora_escopo | boas_vindas) → revisao → END
 
 A triagem escolhe o destino com Command(goto=...). Cada especialista é um agente com as próprias
 ferramentas; ações sensíveis pausam dentro dele para o atendente aprovar. Toda resposta passa pela

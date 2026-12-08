@@ -15,7 +15,7 @@ from pydantic import Field, create_model
 
 from copiloto.agentes.especialistas import Especialista
 
-SEGURANCA, FORA_DO_ESCOPO = "seguranca", "fora_escopo"
+SEGURANCA, FORA_DO_ESCOPO, BOAS_VINDAS = "seguranca", "fora_escopo", "boas_vindas"
 
 
 @dataclass(frozen=True)
@@ -33,11 +33,26 @@ REGRAS_PADRAO = (
         "cartoes",
         "Perda ou roubo de cartão.",
     ),
-    Regra(re.compile(r"\bpix\b", re.I), "pix", "A mensagem fala de Pix."),
+    Regra(
+        # com cartão ou fatura na mesma frase, o Pix pode ser só o meio ("paguei a fatura com Pix"): o modelo decide
+        re.compile(r"^(?!.*\b(?:cart[ãa]o|fatura)).*\bpix\b", re.I | re.S),
+        "pix",
+        "A mensagem fala de Pix.",
+    ),
     Regra(
         re.compile(r"\b(golpe|golpista|estelionat|sequestr|amea[çc])", re.I),
         SEGURANCA,
         "Relato de golpe sem produto: segurança primeiro.",
+    ),
+    Regra(
+        # a mensagem inteira é cumprimento ou pedido de ajuda; com qualquer assunto junto, não casa
+        re.compile(
+            r"^\W*(?:(?:oi+|ol[áa]|opa|e a[íi]|bom dia|boa tarde|boa noite|tudo bem|tudo bom|"
+            r"preciso de ajuda|me ajuda|ajuda)\W*)+$",
+            re.I,
+        ),
+        BOAS_VINDAS,
+        "Só um cumprimento, sem assunto.",
     ),
 )
 
@@ -54,6 +69,11 @@ class Triagem:
         self, modelo: BaseChatModel, especialistas: Sequence[Especialista], regras: Sequence[Regra] = REGRAS_PADRAO
     ) -> None:
         opcoes = {e.nome: e.descricao for e in especialistas}
+        opcoes[SEGURANCA] = (
+            "Golpe ou tentativa de golpe (SMS, ligação ou mensagem falsa em nome do banco), ameaça ou extorsão, "
+            "quando não há compra no cartão nem Pix já feito para resolver."
+        )
+        opcoes[BOAS_VINDAS] = "Só cumprimento ou pedido de ajuda, sem dizer o assunto."
         opcoes[FORA_DO_ESCOPO] = "Assunto que não é deste banco ou que nenhum especialista atende."
         Saida = create_model(
             "SaidaDaTriagem",
