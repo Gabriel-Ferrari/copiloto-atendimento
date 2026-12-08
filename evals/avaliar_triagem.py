@@ -11,6 +11,7 @@ from pathlib import Path
 
 from langchain.chat_models import init_chat_model
 from langchain_core.messages import HumanMessage
+from langchain_core.rate_limiters import InMemoryRateLimiter
 from langgraph.store.memory import InMemoryStore
 
 from copiloto.agentes.especialistas import especialistas_do_banco
@@ -24,18 +25,14 @@ CASOS = Path(__file__).with_name("triagem.jsonl")
 
 async def main() -> None:
     cfg = Configuracoes()
-    modelo = init_chat_model(cfg.modelo, google_api_key=cfg.google_api_key.get_secret_value())
+    # o plano gratuito aceita 15 chamadas por minuto: 12 por minuto deixa folga para a tela aberta ao lado
+    ritmo = InMemoryRateLimiter(requests_per_second=0.2, max_bucket_size=1)
+    modelo = init_chat_model(cfg.modelo, google_api_key=cfg.google_api_key.get_secret_value(), rate_limiter=ritmo)
     especialistas = especialistas_do_banco(BancoEmMemoria.do_arquivo(), RegistroDeAcoes(InMemoryStore()))
     triagem = Triagem(modelo, especialistas)
 
     casos = [json.loads(linha) for linha in CASOS.read_text(encoding="utf-8").splitlines() if linha.strip()]
-    limite = asyncio.Semaphore(5)  # todas de uma vez estouram a cota por minuto do plano gratuito (429)
-
-    async def decidir(texto: str):
-        async with limite:
-            return await triagem.decidir([HumanMessage(texto)])
-
-    decisoes = await asyncio.gather(*(decidir(c["texto"]) for c in casos))
+    decisoes = await asyncio.gather(*(triagem.decidir([HumanMessage(c["texto"])]) for c in casos))
 
     total, certos = Counter(), Counter()
     for caso, decisao in zip(casos, decisoes, strict=True):
