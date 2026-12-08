@@ -172,9 +172,10 @@ def test_topico_entrega_cada_assunto_so_na_sua_fila(recursos):
 
 
 def test_redis_fora_da_internet_e_com_tls(recursos):
-    [cache] = do_tipo(recursos, "AWS::ElastiCache::ServerlessCache")
-    assert cache["Engine"] == "valkey" and cache["ConnectionType"] == "vpc"
-    assert all("privada" in s["Ref"] for s in cache["SubnetIds"])
+    [cache] = do_tipo(recursos, "AWS::ElastiCache::ReplicationGroup")
+    assert cache["Engine"] == "valkey" and cache["TransitEncryptionEnabled"] and cache["AtRestEncryptionEnabled"]
+    [subnets] = do_tipo(recursos, "AWS::ElastiCache::SubnetGroup")
+    assert all("privada" in s["Ref"] for s in subnets["SubnetIds"])
     [grupo] = cache["SecurityGroupIds"]
     regras = [r for r in do_tipo(recursos, "AWS::EC2::SecurityGroupIngress") if r["GroupId"] == grupo]
     # só a API e o worker, pelo security group de cada um, e só na 6379
@@ -185,7 +186,8 @@ def test_redis_fora_da_internet_e_com_tls(recursos):
     assert "SecurityGroupIngress" not in recursos[grupo["Fn::GetAtt"][0]]["Properties"]
     for nome in ("web", "worker"):
         assert ambiente(recursos, nome)["REDIS_URL"]["Fn::Join"][1][0] == "rediss://"
-        assert ambiente(recursos, nome)["REDIS_CLUSTER"] == "true"
+        # o nó não usa modo cluster: o cliente comum do redis-py basta
+        assert "REDIS_CLUSTER" not in ambiente(recursos, nome)
 
 
 def test_worker_sem_load_balancer_com_a_imagem_da_api(recursos):

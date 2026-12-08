@@ -9,15 +9,18 @@ export interface RedisProps {
 /**
  * Por onde a resposta volta: o worker guarda (SET, por um dia) e publica (PUBLISH) no canal que a API assina.
  *
- * ElastiCache Serverless com Valkey, o mais barato que atende: cobra pelo que guarda, com mínimo de 100 MB
- * (uns US$ 6 por mês), contra uns US$ 9 de um nó cache.t4g.micro ligado o mês todo. Aceita PUBLISH e SUBSCRIBE
- * (não aceita os de padrão, como PSUBSCRIBE, que a app não usa), já vem em duas zonas e só fala TLS.
+ * Um nó cache.t4g.micro com Valkey, sem modo cluster: o cliente comum do redis-py fala com ele, e o pub/sub
+ * funciona como no Redis do docker compose. O ElastiCache Serverless foi a primeira escolha (cobra pelo que guarda),
+ * mas a criação falhou nesta conta sem motivo registrado; o nó é o caminho mais comum e custa uns US$ 9 por mês.
+ * shortcut: um nó numa zona só, sem réplica; uma réplica com failover automático resolve quando a demo precisar.
  */
 export class Redis extends Construct {
-    readonly cache: elasticache.CfnServerlessCache;
+    readonly cache: elasticache.CfnReplicationGroup;
+    /** O nó do grupo, que é a dimensão das métricas no CloudWatch. */
+    readonly no: string;
     /** Quem pode entrar: a API e o worker se liberam com `allowDefaultPortFrom`. */
     readonly conexoes: ec2.Connections;
-    /** rediss://, com TLS: o Serverless não aceita conexão sem cifra. */
+    /** rediss://, com TLS: a conexão é cifrada mesmo dentro da VPC. */
     readonly url: string;
 
     constructor(scope: Construct, id: string, props: RedisProps) {
@@ -28,25 +31,29 @@ export class Redis extends Construct {
             description: 'Redis do copiloto: so a API e o worker', // o EC2 não aceita acento aqui
             allowAllOutbound: false, // o Redis só responde; não abre conexão
         });
-        // Só a 6379 (o endpoint principal); a 6380 é a de leitura em réplica, que a app não usa.
         this.conexoes = new ec2.Connections({ securityGroups: [grupo], defaultPort: ec2.Port.tcp(6379) });
 
-        this.cache = new elasticache.CfnServerlessCache(this, 'Valkey', {
-            serverlessCacheName: 'copiloto',
-            engine: 'valkey',
-            majorEngineVersion: '8',
-            connectionType: 'vpc', // o padrão, explícito: o Serverless também tem endpoint público
-            // Nas subnets sem rota para a internet, como o banco.
+        // Nas subnets sem rota para a internet, como o banco.
+        const subnets = new elasticache.CfnSubnetGroup(this, 'Subnets', {
+            description: 'Subnets isoladas do Redis do copiloto',
             subnetIds: props.vpc.selectSubnets({ subnetType: ec2.SubnetType.PRIVATE_ISOLATED }).subnetIds,
-            securityGroupIds: [grupo.securityGroupId],
-            // Teto de custo: as respostas são pequenas e vencem em um dia. Passando disso, o Serverless descarta as
-            // chaves com prazo mais antigas e segura os comandos, em vez de crescer e cobrar.
-            cacheUsageLimits: {
-                dataStorage: { maximum: 1, unit: 'GB' },
-                ecpuPerSecond: { maximum: 1000 },
-            },
         });
 
-        this.url = `rediss://${this.cache.attrEndpointAddress}:${this.cache.attrEndpointPort}`;
+        this.cache = new elasticache.CfnReplicationGroup(this, 'No', {
+            replicationGroupId: 'copiloto-respostas', // nome fixo: fácil de achar no console
+            replicationGroupDescription: 'Respostas dos workers do copiloto',
+            engine: 'valkey',
+            engineVersion: '8.0',
+            cacheNodeType: 'cache.t4g.micro',
+            numCacheClusters: 1,
+            automaticFailoverEnabled: false,
+            transitEncryptionEnabled: true,
+            atRestEncryptionEnabled: true,
+            cacheSubnetGroupName: subnets.ref,
+            securityGroupIds: [grupo.securityGroupId],
+        });
+
+        this.no = 'copiloto-respostas-001';
+        this.url = `rediss://${this.cache.attrPrimaryEndPointAddress}:${this.cache.attrPrimaryEndPointPort}`;
     }
 }

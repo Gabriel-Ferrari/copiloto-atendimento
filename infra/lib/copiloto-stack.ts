@@ -35,12 +35,15 @@ export class CopilotoStack extends cdk.Stack {
 
         const banco = new Banco(this, 'Banco', { vpc });
         // Os especialistas rodam no worker: o pedido vai pelo SNS até a fila do assunto e a resposta volta pelo Redis.
-        const filas = new Filas(this, 'Filas');
-        const redis = new Redis(this, 'Redis', { vpc });
-        const api = new Api(this, 'Api', { vpc, banco, filas, redis, googleClientId: props.googleClientId });
+        // Com `-c filas=false`, eles rodam dentro da API, sem filas, Redis nem worker.
+        const comFilas = this.node.tryGetContext('filas') !== 'false';
+        const filas = comFilas ? new Filas(this, 'Filas') : undefined;
+        const redis = comFilas ? new Redis(this, 'Redis', { vpc }) : undefined;
+        const remoto = filas && redis ? { filas, redis } : undefined;
+        const api = new Api(this, 'Api', { vpc, banco, remoto, googleClientId: props.googleClientId });
         const site = new Site(this, 'Site', { api });
-        const worker = new Worker(this, 'Worker', { api, banco, filas, redis });
-        const painel = new Painel(this, 'Painel', { api, banco, filas, redis, worker });
+        const worker = remoto && new Worker(this, 'Worker', { api, banco, filas: remoto.filas, redis: remoto.redis });
+        const painel = new Painel(this, 'Painel', { api, banco, remoto: remoto && worker && { ...remoto, worker } });
 
         new cdk.CfnOutput(this, 'Endereco', {
             value: `https://${site.distribuicao.distributionDomainName}`,

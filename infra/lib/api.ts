@@ -29,8 +29,8 @@ export const SEGREDO_CHAVES = 'copiloto/chaves';
 export interface ApiProps {
     readonly vpc: ec2.IVpc;
     readonly banco: Banco;
-    readonly filas: Filas;
-    readonly redis: Redis;
+    /** Sem eles, os especialistas rodam dentro da API (o modo do `make api` local). */
+    readonly remoto?: { readonly filas: Filas; readonly redis: Redis };
     readonly googleClientId?: string;
 }
 
@@ -48,7 +48,7 @@ export class Api extends Construct {
 
     constructor(scope: Construct, id: string, props: ApiProps) {
         super(scope, id);
-        const { vpc, banco, filas, redis } = props;
+        const { vpc, banco, remoto } = props;
         const stack = cdk.Stack.of(this);
 
         // Interno, nas subnets sem rota para a internet: só o CloudFront chega nele (VPC origin, no site.ts).
@@ -75,11 +75,12 @@ export class Api extends Construct {
             // libpq: uma URL vazia, e o resto (host, usuário, senha) nas variáveis PG* abaixo
             DATABASE_URL: 'postgresql://',
             PGSSLMODE: 'require', // o RDS com Postgres 15+ só aceita conexão cifrada
-            REDIS_URL: redis.url,
-            REDIS_CLUSTER: 'true', // o Serverless só aceita cliente de cluster (um shard virtual só)
-            // Vazio é a AWS de verdade; sem a variável, o padrão da app aponta para o emulador (localhost:5000).
-            FILA_ENDPOINT: '',
-            FILA_PREFIXO: PREFIXO,
+            ...(remoto && {
+                REDIS_URL: remoto.redis.url,
+                // Vazio é a AWS de verdade; sem a variável, o padrão da app aponta para o emulador (localhost:5000).
+                FILA_ENDPOINT: '',
+                FILA_PREFIXO: PREFIXO,
+            }),
         };
         // Lidos do Secrets Manager quando a tarefa sobe: não aparecem no template nem no console do ECS.
         this.segredosComuns = {
@@ -118,8 +119,7 @@ export class Api extends Construct {
                     TETO_DIARIO_POR_ATENDENTE: '30',
                     // Os especialistas rodam no worker: o grafo publica o pedido no tópico e espera a resposta
                     // no Redis.
-                    ESPECIALISTAS_REMOTOS: 'true',
-                    FILA_TOPICO: filas.topico.topicArn,
+                    ...(remoto && { ESPECIALISTAS_REMOTOS: 'true', FILA_TOPICO: remoto.filas.topico.topicArn }),
                 },
                 secrets: this.segredosComuns,
             },
@@ -135,9 +135,11 @@ export class Api extends Construct {
         this.servico.targetGroup.setAttribute('deregistration_delay.timeout_seconds', '10');
 
         banco.instancia.connections.allowDefaultPortFrom(this.servico.service, 'API');
-        redis.conexoes.allowDefaultPortFrom(this.servico.service, 'API');
-        // Da fila, a API só publica no tópico: quem publica escolhe o cliente do atendimento, então mais ninguém.
-        filas.topico.grantPublish(this.servico.taskDefinition.taskRole);
+        if (remoto) {
+            remoto.redis.conexoes.allowDefaultPortFrom(this.servico.service, 'API');
+            // Da fila, a API só publica no tópico: quem publica escolhe o cliente do atendimento, então mais ninguém.
+            remoto.filas.topico.grantPublish(this.servico.taskDefinition.taskRole);
+        }
 
         // Só o Nova pelo perfil global. O perfil pode mandar o pedido para outra Região,
         // por isso o modelo base vai com Região curinga.
