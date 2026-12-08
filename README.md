@@ -10,7 +10,9 @@ Banco, clientes e normas são **fictícios** (`src/copiloto/dados/`).
 ## O que ele faz
 
 - **Triagem mista:** regras fixas resolvem o óbvio sem gastar chamada (golpe, cartão roubado, Pix). O modelo,
-  com saída estruturada, classifica o resto.
+  com saída estruturada, classifica o resto e aponta todos os assuntos da mensagem.
+- **Um assunto de cada vez:** com mais de um assunto ("limite do Pix e meus cartões"), os especialistas respondem
+  em fila. Cada um completa o rascunho do anterior, e os alertas consideram tudo o que foi consultado.
 - **Especialistas:** um agente por assunto (cartões, Pix, conta), cada um com as próprias ferramentas. Para criar um
   novo, basta um item em `especialistas_do_banco`: a triagem e o grafo se ajustam sozinhos.
 - **Humano no controle, em dois pontos:**
@@ -38,7 +40,7 @@ Banco, clientes e normas são **fictícios** (`src/copiloto/dados/`).
 ```mermaid
 flowchart LR
     A([Mensagem do cliente]) --> M[Mascarar CPF/cartão]
-    M --> T{Triagem<br/>regras + modelo}
+    M --> T{Triagem<br/>regras + modelo<br/>um ou mais assuntos}
     T --> C[Cartões]
     T --> P[Pix]
     T --> K[Conta]
@@ -46,7 +48,10 @@ flowchart LR
     T --> F[Fora do escopo<br/>resposta fixa]
     T --> B[Boas-vindas<br/>resposta fixa]
     C & P & K -. ação sensível .-> H[[Atendente aprova a ação]]
-    C & P & K & S & F & B --> R[[Atendente revisa a resposta]]
+    C & P & K --> N{Falta algum<br/>assunto?}
+    N -. sim, o próximo .-> C & P & K
+    N -- não --> R
+    S & F & B --> R[[Atendente revisa a resposta]]
     R --> E([Resposta ao cliente])
 ```
 
@@ -92,7 +97,7 @@ Para usar o Postgres, descomente `DATABASE_URL` no `.env`. Sem ela, a memória s
 ```bash
 uv run pytest                          # fluxo do grafo, API e guardrails, com modelo falso (sem chave, sem custo)
 uv run ruff check . && uv run ruff format --check .
-uv run python evals/avaliar_triagem.py # triagem contra 16 casos de referência, com o modelo de verdade
+uv run python evals/avaliar_triagem.py # triagem contra 39 casos de referência, com o modelo de verdade
 ```
 
 O CI (`.github/workflows/ci.yml`) roda lint, testes e o build do front a cada push.

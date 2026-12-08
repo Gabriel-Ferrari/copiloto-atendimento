@@ -10,7 +10,7 @@ import {
 } from '@angular/core';
 import { AtendimentoService } from '../atendimento.service';
 import { Decisao } from '../decisao/decisao';
-import { rotulo } from '../modelos';
+import { rotulo, rotulos } from '../modelos';
 
 @Component({
   selector: 'app-conversa',
@@ -33,13 +33,13 @@ export class Conversa {
     const ultimo = this.atendimento.passos().at(-1);
     switch (ultimo?.etapa) {
       case 'triagem':
-        return `Copiloto: encaminhado para ${rotulo(ultimo.destino)}…`;
+        return `Copiloto: encaminhado para ${rotulos(ultimo.destinos)}…`;
       case 'ferramenta':
         return `Copiloto: ${rotulo(ultimo.nome)}…`;
       case 'resultado':
         return 'Copiloto: analisando o que encontrou…';
       case 'sugestao':
-        return 'Copiloto: finalizando…';
+        return ultimo.proximo ? `Copiloto: agora ${rotulo(ultimo.proximo)}…` : 'Copiloto: finalizando…';
       default:
         return 'Copiloto: lendo a mensagem…';
     }

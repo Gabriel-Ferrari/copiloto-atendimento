@@ -69,7 +69,7 @@
   <section class="cartao" aria-labelledby="titulo-rascunho">
     <header>
       <h3 id="titulo-rascunho">Rascunho do copiloto</h3>
-      <span class="selo">{{ rotulo(pendencia.destino) }}</span>
+      <span class="selo">{{ rotulos(pendencia.destinos) }}</span>
     </header>
     @for (alerta of pendencia.alertas; track alerta) {
       <p class="alerta" role="alert"><strong>Confira antes de enviar.</strong> {{ alerta }}</p>

@@ -1,10 +1,12 @@
 """Monta o grafo do atendimento:
 
-    START → triagem → (cartoes | pix | conta | seguranca | fora_escopo | boas_vindas) → revisao → END
+    START → triagem → (cartoes | pix | conta) ⟲ → revisao → END
+                    → (seguranca | fora_escopo | boas_vindas) → revisao
 
-A triagem escolhe o destino com Command(goto=...). Cada especialista é um agente com as próprias
-ferramentas; ações sensíveis pausam dentro dele para o atendente aprovar. Toda resposta passa pela
-revisão do atendente antes de chegar ao cliente.
+A triagem manda para o primeiro destino com Command(goto=...). Com mais de um assunto, os especialistas
+respondem um de cada vez: depois de cada um, `proximo_assunto` escolhe o próximo da fila ou a revisão.
+Cada especialista é um agente com as próprias ferramentas; ações sensíveis pausam dentro dele para o
+atendente aprovar. Toda resposta passa pela revisão do atendente antes de chegar ao cliente.
 """
 
 from collections.abc import Sequence
@@ -21,7 +23,14 @@ from copiloto.agentes.especialistas import Especialista, criar_agente, especiali
 from copiloto.agentes.triagem import Triagem
 from copiloto.dominio import Banco, Contexto
 from copiloto.grafo.estado import Estado
-from copiloto.grafo.nos import RESPOSTAS_FIXAS, no_especialista, no_resposta_fixa, no_triagem, revisao
+from copiloto.grafo.nos import (
+    RESPOSTAS_FIXAS,
+    no_especialista,
+    no_resposta_fixa,
+    no_triagem,
+    proximo_assunto,
+    revisao,
+)
 from copiloto.memoria.cliente import ferramenta_lembrar
 from copiloto.memoria.conhecimento import ferramenta_conhecimento
 from copiloto.memoria.registro import RegistroDeAcoes
@@ -54,7 +63,10 @@ def montar_grafo(
     grafo.add_node("revisao", revisao)
 
     grafo.add_edge(START, "triagem")
-    for destino in destinos:
-        grafo.add_edge(destino, "revisao")
+    nomes = [e.nome for e in especialistas]
+    for nome in nomes:
+        grafo.add_conditional_edges(nome, proximo_assunto, [*nomes, "revisao"])
+    for nome in RESPOSTAS_FIXAS:
+        grafo.add_edge(nome, "revisao")
     grafo.add_edge("revisao", END)
     return grafo.compile(checkpointer=checkpointer, store=store)

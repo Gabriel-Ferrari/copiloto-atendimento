@@ -8,7 +8,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command, interrupt
 
-from copiloto.agentes.prompts import contexto_do_cliente
+from copiloto.agentes.prompts import contexto_do_cliente, divisao_de_assuntos
 from copiloto.agentes.triagem import BOAS_VINDAS, FORA_DO_ESCOPO, SEGURANCA, Triagem
 from copiloto.dominio import Banco, Contexto
 from copiloto.grafo.estado import Estado
@@ -30,14 +30,17 @@ SEM_SUGESTAO = "Não consegui montar uma sugestão para essa mensagem. Responda 
 def no_triagem(triagem: Triagem):
     async def triagem_(estado: Estado) -> Command:
         decisao = await triagem.decidir(estado["messages"])
+        destinos = list(decisao.destinos)
         atualizacao = {
-            "destino": decisao.destino,
+            "destinos": destinos,
+            "fila": destinos,
             "triagem_por": decisao.por,
             "motivo": decisao.motivo,
             "sugestao": None,
             "alertas": [],
+            "consultas": [],
         }
-        return Command(goto=decisao.destino, update=atualizacao)
+        return Command(goto=destinos[0], update=atualizacao)
 
     return triagem_
 
@@ -52,21 +55,34 @@ def no_especialista(agente: CompiledStateGraph, banco: Banco):
             log.warning("Sem memória do cliente %s neste turno.", cliente.id, exc_info=True)
             fatos = []
         contexto = contexto_do_cliente(cliente, fatos)
+        assunto, *depois = estado["fila"]
+        divisao = divisao_de_assuntos(assunto, estado["destinos"], estado.get("sugestao"))
         resultado = await agente.ainvoke(
-            {"messages": estado["messages"], "contexto_cliente": contexto}, context=runtime.context
+            {"messages": estado["messages"], "contexto_cliente": "\n\n".join(filter(None, [contexto, divisao]))},
+            context=runtime.context,
         )
-        sugestao = resultado["messages"][-1].text or SEM_SUGESTAO
-        ferramentas = [m for m in resultado["messages"] if isinstance(m, ToolMessage)]
-        base = [m.text for m in ferramentas if m.name == "buscar_conhecimento"]
+        # sem texto (limite de chamadas, falha do modelo), fica o rascunho de quem respondeu antes
+        sugestao = resultado["messages"][-1].text or estado.get("sugestao") or SEM_SUGESTAO
+        consultas = [
+            *estado.get("consultas", []),
+            *({"ferramenta": m.name, "texto": m.text} for m in resultado["messages"] if isinstance(m, ToolMessage)),
+        ]
+        # o rascunho pode trazer a parte de outro especialista: vale tudo o que foi consultado nesta mensagem
+        base = [c["texto"] for c in consultas if c["ferramenta"] == "buscar_conhecimento"]
         alertas = [f"Fonte citada que não veio da base: [{c}]" for c in citacoes_sem_base(sugestao, base)]
         # prazo ou valor vale se veio de qualquer consulta (base, extrato, limites) ou do contexto do cliente
-        consultado = [contexto, *(m.text for m in ferramentas)]
+        consultado = [contexto, *(c["texto"] for c in consultas)]
         alertas += [
             f"Prazo ou valor que não veio das consultas: {t}" for t in prazos_e_valores_sem_fonte(sugestao, consultado)
         ]
-        return {"sugestao": sugestao, "alertas": alertas}
+        return {"sugestao": sugestao, "alertas": alertas, "consultas": consultas, "fila": depois}
 
     return especialista
+
+
+def proximo_assunto(estado: Estado) -> str:
+    """Depois de cada especialista: o próximo assunto da fila, um de cada vez, ou a revisão quando não falta nenhum."""
+    return estado["fila"][0] if estado.get("fila") else "revisao"
 
 
 def no_resposta_fixa(modelo_de_texto: str, banco: Banco):
@@ -83,7 +99,7 @@ async def revisao(estado: Estado, runtime: Runtime[Contexto]) -> dict:
         {
             "tipo": "revisao",
             "sugestao": estado["sugestao"],
-            "destino": estado["destino"],
+            "destinos": estado["destinos"],
             "triagem_por": estado["triagem_por"],
             "motivo": estado["motivo"],
             "alertas": estado.get("alertas", []),
@@ -97,7 +113,7 @@ async def revisao(estado: Estado, runtime: Runtime[Contexto]) -> dict:
         str(uuid4()),
         {
             "acao": acao,
-            "destino": estado["destino"],
+            "destinos": estado["destinos"],
             "pergunta": estado["messages"][-1].text,
             "sugestao": estado["sugestao"],
             "enviado": enviado,

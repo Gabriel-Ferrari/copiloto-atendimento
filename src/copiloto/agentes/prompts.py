@@ -22,6 +22,25 @@ Regras:
 - Texto simples, sem markdown: nada de asteriscos, títulos ou listas."""
 
 
+def divisao_de_assuntos(assunto: str, destinos: list[str], rascunho: str | None) -> str:
+    """Mensagem com mais de um assunto: cada especialista responde a sua parte, um depois do outro."""
+    if len(destinos) == 1:
+        return ""
+    texto = (
+        f"A mensagem do cliente tem mais de um assunto ({', '.join(destinos)}), e cada um é atendido por um "
+        f"especialista, um de cada vez. Você cuida só de {assunto}: não consulte nem responda os outros assuntos. "
+        "O limite de 5 frases vale para cada assunto."
+    )
+    if rascunho:
+        texto += (
+            "\nOs especialistas anteriores já escreveram este rascunho, com as consultas deles conferidas:\n"
+            f'"""\n{rascunho}\n"""\n'
+            "Devolva a resposta completa ao cliente: o rascunho (pode ajustar a redação para virar uma resposta só, "
+            "sem repetir a saudação) mais a sua parte. Mantenha as fontes entre colchetes como estão."
+        )
+    return texto
+
+
 def contexto_do_cliente(cliente: Cliente, lembrancas: list[str], hoje: date | None = None) -> str:
     memoria = "\n".join(f"- {fato}" for fato in lembrancas) or "- (nada registrado)"
     return (

@@ -56,7 +56,7 @@ def test_atendimento_com_golpe_ate_a_resposta_aprovada(cliente_http):
     assert "123.456" not in recebidos[0][1]["texto"]  # o CPF chega mascarado ao grafo e ao histórico
     assert recebidos[1][1] == {
         "etapa": "triagem",
-        "destino": "seguranca",
+        "destinos": ["seguranca"],
         "por": "regra",
         "motivo": "Relato de golpe sem produto: segurança primeiro.",
     }

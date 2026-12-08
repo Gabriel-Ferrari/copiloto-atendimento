@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { AtendimentoService } from '../atendimento.service';
-import { argumentos, iniciais, Passo, rotulo } from '../modelos';
+import { argumentos, iniciais, Passo, rotulo, rotulos } from '../modelos';
 
 type Chamada = Extract<Passo, { etapa: 'ferramenta' }> & { resultado?: string };
 type ItemDaTrilha = Exclude<Passo, { etapa: 'ferramenta' }> | Chamada;
@@ -14,6 +14,7 @@ type ItemDaTrilha = Exclude<Passo, { etapa: 'ferramenta' }> | Chamada;
 export class Painel {
   protected readonly atendimento = inject(AtendimentoService);
   protected readonly rotulo = rotulo;
+  protected readonly rotulos = rotulos;
   protected readonly iniciais = iniciais;
 
   /** Os passos com cada resultado junto da chamada que o pediu. */

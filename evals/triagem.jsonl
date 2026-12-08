@@ -33,3 +33,7 @@
 {"grupo": "curta", "texto": "golpe", "esperado": "seguranca"}
 {"grupo": "curta", "texto": "oi, tudo bem?", "esperado": "boas_vindas"}
 {"grupo": "curta", "texto": "oi, quero ver meu saldo", "esperado": "conta", "nota": "cumprimento com assunto vai para o assunto"}
+{"texto": "qual é meu limite para transações via pix e quais são os meus cartões?", "esperado": ["pix", "cartoes"], "grupo": "varios", "nota": "dois assuntos na mesma frase"}
+{"texto": "Quero ver meu saldo e o limite do cartão", "esperado": ["conta", "cartoes"], "grupo": "varios"}
+{"texto": "Fiz um Pix errado e queria saber a tarifa do meu pacote", "esperado": ["pix", "conta"], "grupo": "varios"}
+{"texto": "Qual o limite do meu cartão de crédito?", "esperado": "cartoes", "grupo": "varios", "nota": "um assunto só não vira dois"}

@@ -19,14 +19,19 @@ flowchart TD
     end
 
     inicio(["Mensagem do cliente<br/>(a API já mascarou CPF e cartão)"]) --> triagem
-    triagem{{"triagem<br/>regras primeiro, o modelo só se nenhuma casar<br/>escolhe o destino com Command(goto)"}}
+    triagem{{"triagem<br/>regras primeiro, o modelo só se nenhuma casar<br/>um ou mais assuntos, vai para o primeiro com Command(goto)"}}
     triagem -.-> cartoes & pix & conta & seguranca & fora_escopo & boas_vindas
-    cartoes & pix & conta & seguranca & fora_escopo & boas_vindas --> revisao
+    cartoes & pix & conta --> proximo{"proximo_assunto<br/>falta algum assunto na fila?"}
+    proximo -. "sim: o próximo, que completa o rascunho" .-> cartoes & pix & conta
+    proximo -- não --> revisao
+    seguranca & fora_escopo & boas_vindas --> revisao
     revisao[["revisao<br/>interrupt(): o atendente aprova, edita ou descarta"]]
     revisao --> fim(["A resposta entra na conversa<br/>e a decisão vira feedback no store"])
 ```
 
-- O estado (`Estado`) é a conversa mais `destino`, `sugestao` e `alertas`.
+- O estado (`Estado`) é a conversa mais `destinos`, `fila`, `sugestao`, `alertas` e `consultas`.
+- Com mais de um assunto, os especialistas respondem um de cada vez. Cada um recebe o rascunho do anterior e devolve
+  a resposta completa; `consultas` junta o que todos leram, para os alertas não acusarem o valor que veio de outro.
 - O checkpointer salva o estado a cada passo, com `thread_id` igual ao id do atendimento. Por isso a pausa pode durar horas e voltar em outro processo.
 - `triagem` e os especialistas têm `RetryPolicy`: um erro passageiro do Gemini roda o nó de novo.
 

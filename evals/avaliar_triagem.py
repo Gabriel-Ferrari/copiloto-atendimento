@@ -36,12 +36,14 @@ async def main() -> None:
 
     total, certos = Counter(), Counter()
     for caso, decisao in zip(casos, decisoes, strict=True):
-        ok = decisao.destino == caso["esperado"]
+        # um assunto: "esperado" é o destino; mais de um: a lista, em qualquer ordem
+        esperado = caso["esperado"] if isinstance(caso["esperado"], list) else [caso["esperado"]]
+        ok = set(decisao.destinos) == set(esperado)
         grupo = caso.get("grupo", "base")
         total[grupo] += 1
         certos[grupo] += ok
         marca = "ok  " if ok else "ERRO"
-        print(f"{marca} [{decisao.por:6}] {caso['esperado']:11} -> {decisao.destino:11} {caso['texto']}")
+        print(f"{marca} [{decisao.por:6}] {'+'.join(esperado):14} -> {'+'.join(decisao.destinos):14} {caso['texto']}")
     acertos = sum(certos.values())
     por_regra = sum(d.por == "regra" for d in decisoes)
     print(f"\nAcerto: {acertos}/{len(casos)} ({acertos / len(casos):.0%}). Decididos por regra: {por_regra}.")

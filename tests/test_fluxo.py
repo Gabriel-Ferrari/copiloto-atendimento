@@ -3,6 +3,7 @@
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.types import Command
 
+from copiloto.agentes.triagem import Decisao, Triagem
 from copiloto.memoria.registro import RegistroDeAcoes
 
 from .conftest import chamada
@@ -91,7 +92,7 @@ async def test_golpe_vai_para_seguranca_e_descarte_vira_feedback(montar, store, 
     grafo = montar()  # nenhuma chamada de modelo: regra + resposta fixa
     await grafo.ainvoke({"messages": [HumanMessage("Acho que caí num golpe")]}, config("t5"), context=ana)
     (pausa,) = (await grafo.aget_state(config("t5"))).interrupts
-    assert (pausa.value["destino"], pausa.value["triagem_por"]) == ("seguranca", "regra")
+    assert (pausa.value["destinos"], pausa.value["triagem_por"]) == (["seguranca"], "regra")
     assert pausa.value["sugestao"].startswith("Ana, sinto muito")
 
     final = await grafo.ainvoke(Command(resume={"acao": "descartar"}), config("t5"), context=ana)
@@ -112,3 +113,28 @@ async def test_fato_guardado_volta_no_proximo_atendimento(montar, store, ana):
     )
     fatos = [i.value["fato"] for i in await store.asearch(("clientes", "c-001", "memorias"), query="contato")]
     assert fatos == ["Prefere contato por e-mail."]
+
+
+async def test_mais_de_um_assunto_passa_por_um_especialista_de_cada_vez(montar, ana, monkeypatch):
+    async def pix_e_cartoes(self, mensagens):
+        return Decisao(("pix", "cartoes"), "modelo", "Limite do Pix e cartões.")
+
+    monkeypatch.setattr(Triagem, "decidir", pix_e_cartoes)
+    grafo = montar(
+        [
+            chamada("consultar_limites_pix"),
+            AIMessage("Ana, seu limite de Pix de dia é R$ 5.000,00."),
+            chamada("listar_cartoes"),
+            AIMessage("Ana, seu limite de Pix de dia é R$ 5.000,00. Seus cartões têm final 4821 e 1937."),
+        ]
+    )
+    entrada = {"messages": [HumanMessage("qual meu limite do pix e quais são os meus cartões?")]}
+    await grafo.ainvoke(entrada, config("t9"), context=ana)
+
+    estado = await grafo.aget_state(config("t9"))
+    (pausa,) = estado.interrupts
+    assert pausa.value["sugestao"].endswith("Seus cartões têm final 4821 e 1937.")
+    assert pausa.value["destinos"] == ["pix", "cartoes"]
+    assert [c["ferramenta"] for c in estado.values["consultas"]] == ["consultar_limites_pix", "listar_cartoes"]
+    # o valor veio da consulta do especialista anterior: não vira alerta no rascunho final
+    assert pausa.value["alertas"] == []

@@ -12,16 +12,16 @@ export interface MensagemDaConversa {
 }
 
 export type Passo =
-  | { etapa: 'triagem'; destino: string; por: 'regra' | 'modelo'; motivo: string }
+  | { etapa: 'triagem'; destinos: string[]; por: 'regra' | 'modelo'; motivo: string }
   | { etapa: 'ferramenta'; nome: string; args: Record<string, unknown> }
   | { etapa: 'resultado'; nome: string; texto: string }
-  | { etapa: 'sugestao'; especialista: string }
+  | { etapa: 'sugestao'; especialista: string; proximo: string | null }
   | { etapa: 'descartada' };
 
 export interface PendenciaDeRevisao {
   tipo: 'revisao';
   sugestao: string;
-  destino: string;
+  destinos: string[];
   triagem_por: 'regra' | 'modelo';
   motivo: string;
   alertas: string[];
@@ -90,6 +90,11 @@ const ROTULOS: Record<string, string> = {
 
 export function rotulo(nome: string): string {
   return ROTULOS[nome] ?? nome;
+}
+
+/** "Pix e Cartões", "Pix, Conta e Cartões". */
+export function rotulos(nomes: string[]): string {
+  return new Intl.ListFormat('pt-BR', { type: 'conjunction' }).format(nomes.map(rotulo));
 }
 
 export function argumentos(args: Record<string, unknown>): { chave: string; valor: string }[] {

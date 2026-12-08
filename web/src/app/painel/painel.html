@@ -16,7 +16,7 @@
         <li [class]="p.etapa" [class.aguardando]="aguardando(p)">
           @switch (p.etapa) {
             @case ('triagem') {
-              <strong>Encaminhou para {{ rotulo(p.destino) }}</strong>
+              <strong>Encaminhou para {{ rotulos(p.destinos) }}</strong>
               <span class="selo" [class.regra]="p.por === 'regra'">{{ p.por === 'regra' ? 'por regra' : 'pelo modelo' }}</span>
               <small>{{ p.motivo }}</small>
             }
@@ -42,8 +42,13 @@
               </details>
             }
             @case ('sugestao') {
-              <strong>Rascunho pronto</strong>
-              <small>{{ rotulo(p.especialista) }}</small>
+              @if (p.proximo) {
+                <strong>Parte de {{ rotulo(p.especialista) }} pronta</strong>
+                <small>Agora {{ rotulo(p.proximo) }} completa o rascunho</small>
+              } @else {
+                <strong>Rascunho pronto</strong>
+                <small>{{ rotulo(p.especialista) }}</small>
+              }
             }
             @case ('descartada') {
               <strong>Rascunho descartado</strong>

@@ -1,4 +1,4 @@
-"""Triagem: decide quem cuida da mensagem.
+"""Triagem: decide quem cuida da mensagem. Com mais de um assunto, devolve um especialista por assunto.
 
 Roteador misto: regras fixas resolvem o óbvio sem gastar chamada de modelo (e sem risco de o modelo
 errar um caso de golpe); o modelo, com saída estruturada, fica com o resto.
@@ -29,13 +29,17 @@ class Regra:
 # que consegue agir (MED, bloqueio); golpe sem produto vai direto para a segurança.
 REGRAS_PADRAO = (
     Regra(
-        re.compile(r"cart[ãa]o.{0,25}(roubad|furtad|perdid)|(perdi|roubaram|furtaram).{0,25}cart[ãa]o", re.I),
+        re.compile(
+            r"cart(?:[ãa]o|[õo]es).{0,25}(roubad|furtad|perdid)|(perdi|roubaram|furtaram).{0,25}cart(?:[ãa]o|[õo]es)",
+            re.I,
+        ),
         "cartoes",
         "Perda ou roubo de cartão.",
     ),
     Regra(
-        # com cartão ou fatura na mesma frase, o Pix pode ser só o meio ("paguei a fatura com Pix"): o modelo decide
-        re.compile(r"^(?!.*\b(?:cart[ãa]o|fatura)).*\bpix\b", re.I | re.S),
+        # com cartão, fatura ou assunto da conta na mesma frase, pode haver outro pedido ou o Pix ser só o meio
+        # ("paguei a fatura com Pix"): o modelo decide
+        re.compile(r"^(?!.*\b(?:cart(?:[ãa]o|[õo]es)|fatura|saldo|extrato|tarifa|pacote)).*\bpix\b", re.I | re.S),
         "pix",
         "A mensagem fala de Pix.",
     ),
@@ -59,7 +63,7 @@ REGRAS_PADRAO = (
 
 @dataclass(frozen=True)
 class Decisao:
-    destino: str
+    destinos: tuple[str, ...]  # especialistas na ordem em que vão responder; resposta fixa vem sozinha
     por: Literal["regra", "modelo"]
     motivo: str
 
@@ -77,22 +81,38 @@ class Triagem:
         opcoes[FORA_DO_ESCOPO] = "Assunto que não é deste banco ou que nenhum especialista atende."
         Saida = create_model(
             "SaidaDaTriagem",
-            categoria=(Literal[tuple(opcoes)], Field(description="Quem deve cuidar da última mensagem do cliente.")),
+            categorias=(
+                list[Literal[tuple(opcoes)]],
+                Field(
+                    min_length=1,
+                    description="Quem deve cuidar da última mensagem do cliente: uma categoria por assunto, na ordem "
+                    "em que aparecem. Mais de uma só quando o cliente pede coisas de assuntos diferentes.",
+                ),
+            ),
             motivo=(str, Field(description="Uma frase curta com o porquê.")),
         )
+        self._especialistas = {e.nome for e in especialistas}
         self._regras = tuple(regras)
         self._classificador = modelo.with_structured_output(Saida)
         self._prompt = SystemMessage(
             "Você faz a triagem do atendimento de um banco. Classifique a ÚLTIMA mensagem do cliente "
-            "(as anteriores são só contexto) em uma categoria:\n" + "\n".join(f"- {n}: {d}" for n, d in opcoes.items())
+            "(as anteriores são só contexto) em uma ou mais categorias, uma por assunto:\n"
+            + "\n".join(f"- {n}: {d}" for n, d in opcoes.items())
+            + "\n\nAssunto é o que o cliente quer resolver; uma palavra solta, como 'cartão', já diz o assunto. Pix, "
+            "cartão ou conta citados só como meio de "
+            "pagamento, causa ou parte do relato não são assunto à parte: 'paguei a fatura com Pix' é só cartões, e "
+            "'SMS pedindo um Pix para desbloquear o cartão' é só segurança. Use mais de uma categoria apenas quando "
+            "houver dois pedidos, como 'meu limite do Pix e quais são meus cartões'."
         )
 
     def por_regra(self, texto: str) -> Decisao | None:
         regra = next((r for r in self._regras if r.padrao.search(texto)), None)
-        return Decisao(regra.destino, "regra", regra.motivo) if regra else None
+        return Decisao((regra.destino,), "regra", regra.motivo) if regra else None
 
     async def decidir(self, mensagens: Sequence[AnyMessage]) -> Decisao:
         if decisao := self.por_regra(mensagens[-1].text):
             return decisao
         saida = await self._classificador.ainvoke([self._prompt, *mensagens[-6:]])
-        return Decisao(saida.categoria, "modelo", saida.motivo)
+        # um especialista por assunto, sem repetir; resposta fixa só quando nenhum especialista se aplica
+        especialistas = tuple(dict.fromkeys(c for c in saida.categorias if c in self._especialistas))
+        return Decisao(especialistas or (saida.categorias[0],), "modelo", saida.motivo)

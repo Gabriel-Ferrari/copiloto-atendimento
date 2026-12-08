@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal } from '@angular/core';
 import { AtendimentoService } from '../atendimento.service';
-import { argumentos, rotulo } from '../modelos';
+import { argumentos, rotulo, rotulos } from '../modelos';
 
 const citacoes = (texto: string) => Array.from(texto.matchAll(/\[([^\]]+)\]/g), (m) => m[1]);
 
@@ -16,6 +16,7 @@ type Escolha = 'approve' | 'reject';
 export class Decisao {
   protected readonly atendimento = inject(AtendimentoService);
   protected readonly rotulo = rotulo;
+  protected readonly rotulos = rotulos;
   protected readonly argumentos = argumentos;
 
   protected readonly revisao = computed(() => {

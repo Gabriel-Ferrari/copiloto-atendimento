@@ -86,14 +86,15 @@ def _traduzir(caminho: tuple[str, ...], no: str, dados: Any) -> Iterator[ServerS
                 yield _passo(etapa="resultado", nome=m.name, texto=m.text[:500])
         return
     if no == "triagem":
-        yield _passo(etapa="triagem", destino=dados["destino"], por=dados["triagem_por"], motivo=dados["motivo"])
+        yield _passo(etapa="triagem", destinos=dados["destinos"], por=dados["triagem_por"], motivo=dados["motivo"])
     elif no == "revisao":
         if dados.get("messages"):
             yield ServerSentEvent(data={"autor": "banco", "texto": dados["messages"][-1].text}, event="mensagem")
         else:
             yield _passo(etapa="descartada")
     elif dados.get("sugestao"):
-        yield _passo(etapa="sugestao", especialista=no)
+        # proximo: o especialista que completa este rascunho, quando a mensagem tem mais de um assunto
+        yield _passo(etapa="sugestao", especialista=no, proximo=(dados.get("fila") or [None])[0])
 
 
 def _passo(**dados: Any) -> ServerSentEvent:
