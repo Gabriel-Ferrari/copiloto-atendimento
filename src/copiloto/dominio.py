@@ -34,7 +34,7 @@ class Transacao:
     valor: Decimal
     meio: Literal["cartao", "pix"]
     cartao_final: str | None = None
-    contraparte: str | None = None  # no Pix, quem recebeu
+    contraparte: str | None = None
 
 
 @dataclass
