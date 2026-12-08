@@ -10,6 +10,8 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import { Construct } from 'constructs';
 import { Banco } from './banco';
+import { Filas, PREFIXO } from './filas';
+import { Redis } from './redis';
 
 /**
  * O Amazon Nova 2 Lite pelo perfil global do Bedrock: qualquer Região comercial atende, com mais vazão.
@@ -27,6 +29,8 @@ export const SEGREDO_CHAVES = 'copiloto/chaves';
 export interface ApiProps {
     readonly vpc: ec2.IVpc;
     readonly banco: Banco;
+    readonly filas: Filas;
+    readonly redis: Redis;
     readonly googleClientId?: string;
 }
 
@@ -34,10 +38,17 @@ export interface ApiProps {
 export class Api extends Construct {
     readonly servico: ecsPatterns.ApplicationLoadBalancedFargateService;
     readonly logs: logs.LogGroup;
+    /** A mesma imagem roda o worker dos especialistas, só com outro comando. */
+    readonly imagem: ecs.ContainerImage;
+    /** O que a API e o worker carregam igual: os dois abrem os mesmos modelos, banco, memória e Redis. */
+    readonly ambienteComum: Record<string, string>;
+    readonly segredosComuns: Record<string, ecs.Secret>;
+    /** O Nova pelo Bedrock: uma política só, presa à role da API e à do worker. */
+    readonly bedrock: iam.Policy;
 
     constructor(scope: Construct, id: string, props: ApiProps) {
         super(scope, id);
-        const { vpc, banco } = props;
+        const { vpc, banco, filas, redis } = props;
         const stack = cdk.Stack.of(this);
 
         // Interno, nas subnets sem rota para a internet: só o CloudFront chega nele (VPC origin, no site.ts).
@@ -46,8 +57,7 @@ export class Api extends Construct {
             internetFacing: false,
             vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_ISOLATED },
         });
-        // O CloudFront entra por interfaces de rede dentro da própria VPC.
-        alb.connections.allowFrom(ec2.Peer.ipv4(vpc.vpcCidrBlock), ec2.Port.tcp(80), 'CloudFront (VPC origin)');
+        // A entrada do CloudFront (VPC origin) é liberada no Site, depois que a origem existe.
 
         this.logs = new logs.LogGroup(this, 'Logs', {
             retention: logs.RetentionDays.ONE_WEEK,
@@ -56,6 +66,31 @@ export class Api extends Construct {
 
         const chaves = secretsmanager.Secret.fromSecretNameV2(this, 'Chaves', SEGREDO_CHAVES);
         const credenciaisDoBanco = banco.instancia.secret!;
+
+        // O CDK constrói a imagem com o Docker local (Dockerfile na raiz) e publica no ECR do bootstrap.
+        this.imagem = ecs.ContainerImage.fromAsset(path.join(__dirname, '../..'), { platform: Platform.LINUX_AMD64 });
+        this.ambienteComum = {
+            MODELO: `bedrock_converse:${PERFIL_BEDROCK}`,
+            AWS_DEFAULT_REGION: stack.region,
+            // libpq: uma URL vazia, e o resto (host, usuário, senha) nas variáveis PG* abaixo
+            DATABASE_URL: 'postgresql://',
+            PGSSLMODE: 'require', // o RDS com Postgres 15+ só aceita conexão cifrada
+            REDIS_URL: redis.url,
+            REDIS_CLUSTER: 'true', // o Serverless só aceita cliente de cluster (um shard virtual só)
+            // Vazio é a AWS de verdade; sem a variável, o padrão da app aponta para o emulador (localhost:5000).
+            FILA_ENDPOINT: '',
+            FILA_PREFIXO: PREFIXO,
+        };
+        // Lidos do Secrets Manager quando a tarefa sobe: não aparecem no template nem no console do ECS.
+        this.segredosComuns = {
+            GOOGLE_API_KEY: ecs.Secret.fromSecretsManager(chaves, 'GOOGLE_API_KEY'),
+            TAVILY_API_KEY: ecs.Secret.fromSecretsManager(chaves, 'TAVILY_API_KEY'),
+            PGHOST: ecs.Secret.fromSecretsManager(credenciaisDoBanco, 'host'),
+            PGPORT: ecs.Secret.fromSecretsManager(credenciaisDoBanco, 'port'),
+            PGDATABASE: ecs.Secret.fromSecretsManager(credenciaisDoBanco, 'dbname'),
+            PGUSER: ecs.Secret.fromSecretsManager(credenciaisDoBanco, 'username'),
+            PGPASSWORD: ecs.Secret.fromSecretsManager(credenciaisDoBanco, 'password'),
+        };
 
         this.servico = new ecsPatterns.ApplicationLoadBalancedFargateService(this, 'Servico', {
             cluster: new ecs.Cluster(this, 'Cluster', { vpc }),
@@ -72,31 +107,21 @@ export class Api extends Construct {
             minHealthyPercent: 100, // no deploy, sobe a tarefa nova antes de derrubar a antiga
             healthCheckGracePeriod: cdk.Duration.seconds(120), // o primeiro start indexa a base de conhecimento
             taskImageOptions: {
-                // O CDK constrói a imagem com o Docker local (Dockerfile na raiz) e publica no ECR do bootstrap.
-                image: ecs.ContainerImage.fromAsset(path.join(__dirname, '../..'), { platform: Platform.LINUX_AMD64 }),
+                image: this.imagem,
                 containerPort: 8000,
                 logDriver: ecs.LogDrivers.awsLogs({ streamPrefix: 'api', logGroup: this.logs }),
                 environment: {
-                    MODELO: `bedrock_converse:${PERFIL_BEDROCK}`,
-                    AWS_DEFAULT_REGION: stack.region,
+                    ...this.ambienteComum,
                     ...(props.googleClientId ? { GOOGLE_CLIENT_ID: props.googleClientId } : {}),
                     // O link é público: visitantes não gastam os créditos sem limite (mensagens por dia).
                     TETO_DIARIO_VISITANTES: '200',
                     TETO_DIARIO_POR_ATENDENTE: '30',
-                    // libpq: uma URL vazia, e o resto (host, usuário, senha) nas variáveis PG* abaixo
-                    DATABASE_URL: 'postgresql://',
-                    PGSSLMODE: 'require', // o RDS com Postgres 15+ só aceita conexão cifrada
+                    // Os especialistas rodam no worker: o grafo publica o pedido no tópico e espera a resposta
+                    // no Redis.
+                    ESPECIALISTAS_REMOTOS: 'true',
+                    FILA_TOPICO: filas.topico.topicArn,
                 },
-                // Lidos do Secrets Manager quando a tarefa sobe: não aparecem no template nem no console do ECS.
-                secrets: {
-                    GOOGLE_API_KEY: ecs.Secret.fromSecretsManager(chaves, 'GOOGLE_API_KEY'),
-                    TAVILY_API_KEY: ecs.Secret.fromSecretsManager(chaves, 'TAVILY_API_KEY'),
-                    PGHOST: ecs.Secret.fromSecretsManager(credenciaisDoBanco, 'host'),
-                    PGPORT: ecs.Secret.fromSecretsManager(credenciaisDoBanco, 'port'),
-                    PGDATABASE: ecs.Secret.fromSecretsManager(credenciaisDoBanco, 'dbname'),
-                    PGUSER: ecs.Secret.fromSecretsManager(credenciaisDoBanco, 'username'),
-                    PGPASSWORD: ecs.Secret.fromSecretsManager(credenciaisDoBanco, 'password'),
-                },
+                secrets: this.segredosComuns,
             },
             // Sem NAT, a tarefa precisa de IP público para chegar ao ECR, ao Bedrock e ao Gemini.
             assignPublicIp: true,
@@ -110,17 +135,23 @@ export class Api extends Construct {
         this.servico.targetGroup.setAttribute('deregistration_delay.timeout_seconds', '10');
 
         banco.instancia.connections.allowDefaultPortFrom(this.servico.service, 'API');
+        redis.conexoes.allowDefaultPortFrom(this.servico.service, 'API');
+        // Da fila, a API só publica no tópico: quem publica escolhe o cliente do atendimento, então mais ninguém.
+        filas.topico.grantPublish(this.servico.taskDefinition.taskRole);
 
         // Só o Nova pelo perfil global. O perfil pode mandar o pedido para outra Região,
         // por isso o modelo base vai com Região curinga.
-        this.servico.taskDefinition.taskRole.addToPrincipalPolicy(
-            new iam.PolicyStatement({
-                actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
-                resources: [
-                    `arn:aws:bedrock:${stack.region}:${stack.account}:inference-profile/${PERFIL_BEDROCK}`,
-                    `arn:aws:bedrock:*::foundation-model/${MODELO_BASE}*`,
-                ],
-            }),
-        );
+        this.bedrock = new iam.Policy(this, 'Bedrock', {
+            statements: [
+                new iam.PolicyStatement({
+                    actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+                    resources: [
+                        `arn:aws:bedrock:${stack.region}:${stack.account}:inference-profile/${PERFIL_BEDROCK}`,
+                        `arn:aws:bedrock:*::foundation-model/${MODELO_BASE}*`,
+                    ],
+                }),
+            ],
+        });
+        this.bedrock.attachToRole(this.servico.taskDefinition.taskRole);
     }
 }

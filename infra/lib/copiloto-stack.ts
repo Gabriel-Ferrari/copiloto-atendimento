@@ -3,15 +3,18 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import { Construct } from 'constructs';
 import { Api } from './api';
 import { Banco } from './banco';
+import { Filas } from './filas';
 import { Painel } from './painel';
+import { Redis } from './redis';
 import { Site } from './site';
+import { Worker } from './worker';
 
 export interface CopilotoStackProps extends cdk.StackProps {
     readonly googleClientId?: string;
 }
 
 /**
- * O copiloto inteiro numa stack: tudo aqui cobra por hora (RDS, Fargate, ALB), então
+ * O copiloto inteiro numa stack: tudo aqui cobra por hora (RDS, Fargate, ALB, ElastiCache), então
  * `npx cdk destroy Copiloto` apaga tudo de uma vez quando não estiver em uso.
  */
 export class CopilotoStack extends cdk.Stack {
@@ -31,9 +34,13 @@ export class CopilotoStack extends cdk.Stack {
         });
 
         const banco = new Banco(this, 'Banco', { vpc });
-        const api = new Api(this, 'Api', { vpc, banco, googleClientId: props.googleClientId });
+        // Os especialistas rodam no worker: o pedido vai pelo SNS até a fila do assunto e a resposta volta pelo Redis.
+        const filas = new Filas(this, 'Filas');
+        const redis = new Redis(this, 'Redis', { vpc });
+        const api = new Api(this, 'Api', { vpc, banco, filas, redis, googleClientId: props.googleClientId });
         const site = new Site(this, 'Site', { api });
-        const painel = new Painel(this, 'Painel', { api, banco });
+        const worker = new Worker(this, 'Worker', { api, banco, filas, redis });
+        const painel = new Painel(this, 'Painel', { api, banco, filas, redis, worker });
 
         new cdk.CfnOutput(this, 'Endereco', {
             value: `https://${site.distribuicao.distributionDomainName}`,

@@ -1,12 +1,16 @@
 """A infraestrutura na AWS, conferida no template que o `cdk synth` gera (infra/cdk.out)."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
 
-TEMPLATE = Path(__file__).resolve().parent.parent / "infra/cdk.out/Copiloto.template.json"
+RAIZ = Path(__file__).resolve().parent.parent
+TEMPLATE = RAIZ / "infra/cdk.out/Copiloto.template.json"
 CACHING_DISABLED = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"  # política gerenciada do CloudFront
+# os especialistas que viram fila: a infra tem de acompanhar o código
+ASSUNTOS = re.findall(r'nome="(\w+)"', (RAIZ / "src/copiloto/agentes/especialistas.py").read_text())
 
 
 @pytest.fixture(scope="module")
@@ -20,10 +24,39 @@ def do_tipo(recursos: dict, tipo: str) -> list[dict]:
     return [r["Properties"] for r in recursos.values() if r["Type"] == tipo]
 
 
-def conteiner(recursos: dict) -> dict:
-    [tarefa] = do_tipo(recursos, "AWS::ECS::TaskDefinition")
-    [definicao] = tarefa["ContainerDefinitions"]
+def ids_do_tipo(recursos: dict, tipo: str) -> list[str]:
+    return [i for i, r in recursos.items() if r["Type"] == tipo]
+
+
+def conteiner(recursos: dict, nome: str = "web") -> dict:
+    """O contêiner da API (`web`, o nome que o padrão do ECS dá) ou o do `worker`."""
+    [definicao] = [
+        c for t in do_tipo(recursos, "AWS::ECS::TaskDefinition") for c in t["ContainerDefinitions"] if c["Name"] == nome
+    ]
     return definicao
+
+
+def ambiente(recursos: dict, nome: str = "web") -> dict:
+    return {e["Name"]: e["Value"] for e in conteiner(recursos, nome)["Environment"]}
+
+
+def declaracoes_da_role(recursos: dict, nome: str) -> list[dict]:
+    """Tudo o que a role de tarefa do contêiner pode fazer, somando as políticas presas a ela."""
+    [role] = [
+        t["TaskRoleArn"]["Fn::GetAtt"][0]
+        for t in do_tipo(recursos, "AWS::ECS::TaskDefinition")
+        if any(c["Name"] == nome for c in t["ContainerDefinitions"])
+    ]
+    return [
+        d
+        for p in do_tipo(recursos, "AWS::IAM::Policy")
+        if {"Ref": role} in p["Roles"]
+        for d in p["PolicyDocument"]["Statement"]
+    ]
+
+
+def acoes(declaracao: dict) -> list[str]:
+    return declaracao["Action"] if isinstance(declaracao["Action"], list) else [declaracao["Action"]]
 
 
 def test_vpc_sem_nat(recursos):
@@ -46,6 +79,12 @@ def test_load_balancer_interno_e_fechado_para_a_internet(recursos):
         do_tipo(recursos, "AWS::EC2::SecurityGroup") + do_tipo(recursos, "AWS::EC2::SecurityGroupIngress")
     )
     assert "0.0.0.0/0" not in regras.replace('"CidrIp": "0.0.0.0/0", "Description": "Allow all outbound', "")
+    # o ALB só escuta na 80: com match-viewer, o CloudFront tentaria a 443 e daria 504
+    [origem] = do_tipo(recursos, "AWS::CloudFront::VpcOrigin")
+    assert origem["VpcOriginEndpointConfig"]["OriginProtocolPolicy"] == "http-only"
+    # só o security group que o CloudFront cria para o VPC origin entra no ALB, não a VPC inteira
+    [entrada] = [r for r in do_tipo(recursos, "AWS::EC2::SecurityGroupIngress") if r["FromPort"] == 80]
+    assert "SourceSecurityGroupId" in entrada and "CidrIp" not in entrada
 
 
 def test_chaves_vem_do_secrets_manager_e_nao_do_template(recursos):
@@ -100,3 +139,132 @@ def test_logs_com_prazo_e_painel(recursos):
     assert all(g["RetentionInDays"] == 7 for g in do_tipo(recursos, "AWS::Logs::LogGroup"))
     [painel] = do_tipo(recursos, "AWS::CloudWatch::Dashboard")
     assert painel["DashboardName"] == "Copiloto"
+
+
+def test_uma_fila_por_especialista_com_dlq_e_redrive(recursos):
+    assert ASSUNTOS, "a lista de especialistas mudou de formato: atualize a regex"
+    filas = {recursos[i]["Properties"]["QueueName"]: i for i in ids_do_tipo(recursos, "AWS::SQS::Queue")}
+    # os nomes são o contrato com o worker, que acha a fila pelo FILA_PREFIXO
+    assert set(filas) == {f"copiloto-{a}" for a in ASSUNTOS} | {f"copiloto-{a}-dlq" for a in ASSUNTOS}
+    for assunto in ASSUNTOS:
+        fila = recursos[filas[f"copiloto-{assunto}"]]["Properties"]
+        assert fila["RedrivePolicy"] == {
+            "deadLetterTargetArn": {"Fn::GetAtt": [filas[f"copiloto-{assunto}-dlq"], "Arn"]},
+            "maxReceiveCount": 3,
+        }
+        assert fila["VisibilityTimeout"] > 120  # mais que a espera da API: o agente termina antes de a mensagem voltar
+        assert fila["ReceiveMessageWaitTimeSeconds"] == 20  # long polling
+    assert ambiente(recursos)["FILA_PREFIXO"] == ambiente(recursos, "worker")["FILA_PREFIXO"] == "copiloto-"
+
+
+def test_topico_entrega_cada_assunto_so_na_sua_fila(recursos):
+    [topico] = ids_do_tipo(recursos, "AWS::SNS::Topic")
+    assert recursos[topico]["Properties"]["TopicName"] == "copiloto-pedidos"
+    nome_da_fila = {i: recursos[i]["Properties"]["QueueName"] for i in ids_do_tipo(recursos, "AWS::SQS::Queue")}
+    inscricoes = do_tipo(recursos, "AWS::SNS::Subscription")
+    assert len(inscricoes) == len(ASSUNTOS)
+    for inscricao in inscricoes:
+        assert inscricao["TopicArn"] == {"Ref": topico}
+        assert inscricao["Protocol"] == "sqs" and inscricao["RawMessageDelivery"] is True
+        fila = nome_da_fila[inscricao["Endpoint"]["Fn::GetAtt"][0]]
+        assert inscricao["FilterPolicy"] == {"assunto": [fila.removeprefix("copiloto-")]}
+        assert inscricao.get("FilterPolicyScope", "MessageAttributes") == "MessageAttributes"
+
+
+def test_redis_fora_da_internet_e_com_tls(recursos):
+    [cache] = do_tipo(recursos, "AWS::ElastiCache::ServerlessCache")
+    assert cache["Engine"] == "valkey" and cache["ConnectionType"] == "vpc"
+    assert all("privada" in s["Ref"] for s in cache["SubnetIds"])
+    [grupo] = cache["SecurityGroupIds"]
+    regras = [r for r in do_tipo(recursos, "AWS::EC2::SecurityGroupIngress") if r["GroupId"] == grupo]
+    # só a API e o worker, pelo security group de cada um, e só na 6379
+    assert len(regras) == 2
+    assert all(
+        r["FromPort"] == r["ToPort"] == 6379 and "SourceSecurityGroupId" in r and "CidrIp" not in r for r in regras
+    )
+    assert "SecurityGroupIngress" not in recursos[grupo["Fn::GetAtt"][0]]["Properties"]
+    for nome in ("web", "worker"):
+        assert ambiente(recursos, nome)["REDIS_URL"]["Fn::Join"][1][0] == "rediss://"
+        assert ambiente(recursos, nome)["REDIS_CLUSTER"] == "true"
+
+
+def test_worker_sem_load_balancer_com_a_imagem_da_api(recursos):
+    servicos = do_tipo(recursos, "AWS::ECS::Service")
+    [worker] = [s for s in servicos if not s.get("LoadBalancers")]
+    assert len(servicos) == 2
+    assert worker["NetworkConfiguration"]["AwsvpcConfiguration"]["AssignPublicIp"] == "ENABLED"  # sem NAT
+    definicao = conteiner(recursos, "worker")
+    assert definicao["Image"] == conteiner(recursos)["Image"]
+    assert definicao["Command"] == ["copiloto-worker"]
+    assert "PortMappings" not in definicao or not definicao["PortMappings"]
+    # vazio é a AWS de verdade; sem ele, a app procuraria o emulador
+    assert ambiente(recursos, "worker")["FILA_ENDPOINT"] == ""
+    assert {"GOOGLE_API_KEY", "PGPASSWORD"} <= {s["Name"] for s in definicao["Secrets"]}
+    # o banco abre a porta para a API e para o worker
+    [banco] = do_tipo(recursos, "AWS::RDS::DBInstance")
+    [grupo_do_banco] = banco["VPCSecurityGroups"]
+    assert len([r for r in do_tipo(recursos, "AWS::EC2::SecurityGroupIngress") if r["GroupId"] == grupo_do_banco]) == 2
+
+
+def test_worker_escala_pela_profundidade_das_filas(recursos):
+    [alvo] = do_tipo(recursos, "AWS::ApplicationAutoScaling::ScalableTarget")
+    assert (alvo["MinCapacity"], alvo["MaxCapacity"]) == (1, 3)
+    politicas = set(ids_do_tipo(recursos, "AWS::ApplicationAutoScaling::ScalingPolicy"))
+    alarmes = [
+        a
+        for a in do_tipo(recursos, "AWS::CloudWatch::Alarm")
+        if {x["Ref"] for x in a.get("AlarmActions", [])} & politicas
+    ]
+    assert len(alarmes) == 2  # um para crescer, outro para encolher
+    for alarme in alarmes:
+        filas = {
+            m["MetricStat"]["Metric"]["Dimensions"][0]["Value"]["Fn::GetAtt"][0]
+            for m in alarme["Metrics"]
+            if "MetricStat" in m
+        }
+        assert {m["MetricStat"]["Metric"]["MetricName"] for m in alarme["Metrics"] if "MetricStat" in m} == {
+            "ApproximateNumberOfMessagesVisible"
+        }
+        assert {recursos[f]["Properties"]["QueueName"] for f in filas} == {f"copiloto-{a}" for a in ASSUNTOS}
+
+
+def test_api_so_publica_no_topico_e_o_worker_so_consome(recursos):
+    [topico] = ids_do_tipo(recursos, "AWS::SNS::Topic")
+    da_api = declaracoes_da_role(recursos, "web")
+    assert [d for d in da_api if any(a.startswith(("sns:", "sqs:")) for a in acoes(d))] == [
+        {"Action": "sns:Publish", "Effect": "Allow", "Resource": {"Ref": topico}}
+    ]
+    assert ambiente(recursos)["ESPECIALISTAS_REMOTOS"] == "true"
+    assert ambiente(recursos)["FILA_TOPICO"] == {"Ref": topico}
+    assert ambiente(recursos)["FILA_ENDPOINT"] == ""
+
+    do_worker = declaracoes_da_role(recursos, "worker")
+    sqs = [d for d in do_worker if any(a.startswith("sqs:") for a in acoes(d))]
+    assert {a for d in sqs for a in acoes(d)} == {
+        "sqs:ReceiveMessage",
+        "sqs:DeleteMessage",
+        "sqs:ChangeMessageVisibility",
+        "sqs:GetQueueUrl",
+        "sqs:GetQueueAttributes",
+    }
+    filas = {
+        i
+        for i in ids_do_tipo(recursos, "AWS::SQS::Queue")
+        if not recursos[i]["Properties"]["QueueName"].endswith("-dlq")
+    }
+    assert {r["Fn::GetAtt"][0] for d in sqs for r in d["Resource"]} == filas
+    assert not any(a.startswith("sns:") for d in do_worker for a in acoes(d))
+    # o Bedrock é a mesma política da API, presa às duas roles
+    assert any("bedrock:InvokeModel" in acoes(d) for d in do_worker)
+
+
+def test_alarme_quando_a_dlq_recebe_pedido(recursos):
+    [alarme] = [a for a in do_tipo(recursos, "AWS::CloudWatch::Alarm") if "dlq" in a.get("AlarmName", "")]
+    assert alarme["Threshold"] == 1 and alarme["ComparisonOperator"] == "GreaterThanOrEqualToThreshold"
+    assert not alarme.get("AlarmActions")  # sem assinatura de e-mail: só o estado no CloudWatch
+    filas = {
+        m["MetricStat"]["Metric"]["Dimensions"][0]["Value"]["Fn::GetAtt"][0]
+        for m in alarme["Metrics"]
+        if "MetricStat" in m
+    }
+    assert {recursos[f]["Properties"]["QueueName"] for f in filas} == {f"copiloto-{a}-dlq" for a in ASSUNTOS}
