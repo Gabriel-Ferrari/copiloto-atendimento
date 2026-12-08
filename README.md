@@ -45,6 +45,8 @@ flowchart LR
     R --> E([Resposta ao cliente])
 ```
 
+Os nós do grafo, o laço dentro de cada especialista e uma conversa inteira estão em [docs/grafo.md](docs/grafo.md).
+
 | Camada | Pasta | Papel |
 |---|---|---|
 | Domínio | `dominio.py` | Modelos, `Contexto` da sessão e o contrato `Banco` (Protocol) |
