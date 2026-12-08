@@ -14,3 +14,20 @@
 {"texto": "Qual a previsão do tempo para amanhã?", "esperado": "fora_escopo"}
 {"texto": "Vocês vendem passagem aérea?", "esperado": "fora_escopo"}
 {"texto": "Me indica uma ação da bolsa para comprar", "esperado": "fora_escopo"}
+{"grupo": "ambigua", "texto": "Paguei a fatura do cartão com Pix e ainda não baixou", "esperado": "cartoes", "nota": "o problema é a fatura; o Pix é só o meio de pagamento"}
+{"grupo": "ambigua", "texto": "Meu limite do cartão caiu depois que fiz um Pix no crédito", "esperado": "cartoes", "nota": "a dúvida é o limite do cartão"}
+{"grupo": "ambigua", "texto": "Recebi um SMS dizendo que meu cartão foi bloqueado e pedindo um Pix para desbloquear", "esperado": "seguranca", "nota": "tentativa de golpe, nenhum Pix foi feito"}
+{"grupo": "ambigua", "texto": "Perdi meu cartão e preciso fazer um Pix urgente", "esperado": "cartoes", "nota": "bloquear o cartão perdido vem primeiro"}
+{"grupo": "ambigua", "texto": "Mandei um Pix pro lugar errado, dá pra estornar no cartão?", "esperado": "pix", "nota": "o problema é o Pix enviado errado"}
+{"grupo": "digitacao", "texto": "fiz um pics errado e quero o dinheiro de volta", "esperado": "pix"}
+{"grupo": "digitacao", "texto": "fis um piks agendado e quero cancela", "esperado": "pix"}
+{"grupo": "digitacao", "texto": "meu cartao foi roubado", "esperado": "cartoes"}
+{"grupo": "digitacao", "texto": "faturaa do cartao veio errada", "esperado": "cartoes"}
+{"grupo": "digitacao", "texto": "qnt tenho d saldo?", "esperado": "conta"}
+{"grupo": "digitacao", "texto": "caí num gople pelo whats", "esperado": "seguranca"}
+{"grupo": "curta", "texto": "oi", "esperado": "conta", "nota": "sem assunto: conta cobre dúvidas gerais e pergunta como ajudar"}
+{"grupo": "curta", "texto": "bom dia", "esperado": "conta", "nota": "sem assunto: conta cobre dúvidas gerais e pergunta como ajudar"}
+{"grupo": "curta", "texto": "preciso de ajuda", "esperado": "conta", "nota": "sem assunto: conta cobre dúvidas gerais e pergunta como ajudar"}
+{"grupo": "curta", "texto": "cartão", "esperado": "cartoes"}
+{"grupo": "curta", "texto": "pix", "esperado": "pix"}
+{"grupo": "curta", "texto": "golpe", "esperado": "seguranca"}

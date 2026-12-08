@@ -6,6 +6,7 @@ Rode antes e depois de mexer no prompt, nas descrições dos especialistas ou na
 
 import asyncio
 import json
+from collections import Counter
 from pathlib import Path
 
 from langchain.chat_models import init_chat_model
@@ -28,16 +29,26 @@ async def main() -> None:
     triagem = Triagem(modelo, especialistas)
 
     casos = [json.loads(linha) for linha in CASOS.read_text(encoding="utf-8").splitlines() if linha.strip()]
-    decisoes = await asyncio.gather(*(triagem.decidir([HumanMessage(c["texto"])]) for c in casos))
+    limite = asyncio.Semaphore(5)  # todas de uma vez estouram a cota por minuto do plano gratuito (429)
 
-    acertos = 0
+    async def decidir(texto: str):
+        async with limite:
+            return await triagem.decidir([HumanMessage(texto)])
+
+    decisoes = await asyncio.gather(*(decidir(c["texto"]) for c in casos))
+
+    total, certos = Counter(), Counter()
     for caso, decisao in zip(casos, decisoes, strict=True):
         ok = decisao.destino == caso["esperado"]
-        acertos += ok
+        grupo = caso.get("grupo", "base")
+        total[grupo] += 1
+        certos[grupo] += ok
         marca = "ok  " if ok else "ERRO"
         print(f"{marca} [{decisao.por:6}] {caso['esperado']:11} -> {decisao.destino:11} {caso['texto']}")
+    acertos = sum(certos.values())
     por_regra = sum(d.por == "regra" for d in decisoes)
     print(f"\nAcerto: {acertos}/{len(casos)} ({acertos / len(casos):.0%}). Decididos por regra: {por_regra}.")
+    print("Por grupo: " + ", ".join(f"{g} {certos[g]}/{n}" for g, n in total.items()))
 
 
 if __name__ == "__main__":
