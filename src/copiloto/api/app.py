@@ -35,12 +35,10 @@ Deps = Annotated[Dependencias, Depends(_deps)]
 
 
 def _atendente(deps: Deps, credenciais: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> Atendente:
-    """Síncrona de propósito: a primeira conferência de um token busca as chaves do Google, e o FastAPI roda
-    dependências síncronas fora do laço de eventos."""
-    if deps.login is None:
+    """Login opcional: sem token, o atendente demo. Síncrona de propósito: a primeira conferência de um token busca
+    as chaves do Google, e o FastAPI roda dependências síncronas fora do laço de eventos."""
+    if deps.login is None or credenciais is None:
         return ATENDENTE_DEMO
-    if credenciais is None:
-        raise _nao_autenticado("Entre com a sua conta Google.")
     try:
         return deps.login.verificar(credenciais.credentials)
     except TokenInvalido:
@@ -53,7 +51,7 @@ def _nao_autenticado(mensagem: str) -> HTTPException:
 
 Eu = Annotated[Atendente, Depends(_atendente)]
 publicas = APIRouter(prefix="/api")
-rotas = APIRouter(prefix="/api", dependencies=[Depends(_atendente)])  # todo o resto exige login
+rotas = APIRouter(prefix="/api", dependencies=[Depends(_atendente)])  # token inválido é 401 em todas
 
 
 async def _sessao(atendimento_id: str, deps: Deps, atendente: Eu) -> Contexto:

@@ -6,14 +6,8 @@ import { firstValueFrom, tap } from 'rxjs';
 interface Gis {
   accounts: {
     id: {
-      initialize(opcoes: {
-        client_id: string;
-        callback: (resposta: { credential: string }) => void;
-        auto_select?: boolean;
-      }): void;
+      initialize(opcoes: { client_id: string; callback: (resposta: { credential: string }) => void }): void;
       renderButton(onde: HTMLElement, opcoes: Record<string, string | number>): void;
-      prompt(): void;
-      disableAutoSelect(): void;
     };
   };
 }
@@ -30,15 +24,16 @@ export interface Atendente {
 }
 
 /**
- * Entrar com a conta Google, sem senha própria. O token do Google fica só em memória e vai em cada pedido à API,
- * que confere e tira dele quem é o atendente. Sem GOOGLE_CLIENT_ID na API, todos entram como o atendente demo.
+ * Login opcional com a conta Google, sem senha própria. Sem ele, o atendente é o demo. O token do Google fica só em
+ * memória e vai em cada pedido à API, que confere e tira dele quem é o atendente.
  */
 @Injectable({ providedIn: 'root' })
 export class LoginService {
   private readonly http = inject(HttpClient);
 
-  /** undefined enquanto pergunta à API; null quando ela roda sem login. */
-  readonly clientId = signal<string | null | undefined>(undefined);
+  /** null: a API roda sem login com o Google. */
+  readonly clientId = signal<string | null>(null);
+  /** Só com o login do Google; sem ele, o atendente é o demo. */
   readonly token = signal<string | null>(null);
   readonly atendente = signal<Atendente | null>(null);
   readonly aviso = signal<string | null>(null);
@@ -49,42 +44,36 @@ export class LoginService {
         this.http.get<{ google_client_id: string | null }>('/api/login'),
       );
       this.clientId.set(google_client_id);
-      if (!google_client_id) await this.identificar();
+      await this.identificar();
     } catch {
       this.aviso.set('A API não respondeu. Ela está rodando em http://127.0.0.1:8000?');
     }
   }
 
-  /** Mostra o botão do Google. Quem já entrou antes neste navegador volta sem clicar (auto_select). */
+  /** Desenha o botão do Google em `onde`. O script do Google só carrega quando alguém pede para entrar. */
   async mostrarBotao(onde: HTMLElement): Promise<void> {
     const clientId = this.clientId();
     if (!clientId) return;
     try {
       const google = await carregarGis();
-      google.accounts.id.initialize({
-        client_id: clientId,
-        callback: ({ credential }) => this.entrar(credential),
-        auto_select: true,
-      });
-      google.accounts.id.renderButton(onde, { theme: 'outline', size: 'large', text: 'signin_with', locale: 'pt-BR' });
-      google.accounts.id.prompt();
+      google.accounts.id.initialize({ client_id: clientId, callback: ({ credential }) => this.entrar(credential) });
+      google.accounts.id.renderButton(onde, { theme: 'outline', size: 'medium', text: 'signin_with', locale: 'pt-BR' });
     } catch {
-      this.aviso.set('Não deu para carregar o login do Google. Confira a conexão e recarregue a página.');
+      this.aviso.set('Não deu para carregar o login do Google. Confira a conexão e tente de novo.');
     }
   }
 
-  sair(): void {
-    window.google?.accounts.id.disableAutoSelect();
+  /** Volta para o modo demo. */
+  sair(): Promise<void> {
     this.token.set(null);
-    this.atendente.set(null);
+    return this.identificar();
   }
 
-  /** A API recusou o token (venceu em 1 hora ou é inválido): volta para o botão, sem perder o atendimento aberto. */
+  /** A API recusou o token (vence em 1 hora): volta para o modo demo e avisa. */
   expirou(): void {
-    if (!this.clientId()) return;
-    this.token.set(null);
-    this.atendente.set(null);
-    this.aviso.set('A sessão expirou. Entre de novo para continuar.');
+    if (!this.token()) return;
+    this.aviso.set('A sessão do Google expirou e você voltou ao modo demo. Entre de novo para ver os seus atendimentos.');
+    this.sair();
   }
 
   private async entrar(token: string): Promise<void> {

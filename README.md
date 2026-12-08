@@ -33,10 +33,10 @@ eles ficam na memória da API até ela reiniciar.
   - as ferramentas leem o cliente da sessão, nunca do modelo;
   - uma fonte citada que não veio da base aparece como alerta para o atendente;
   - um prazo ou valor que não veio de nenhuma consulta também ("7 dias úteis" quando a norma diz "até 7 dias").
-- **Login com o Google, sem senha própria:** o front manda o token de identidade do Google, e a API confere
-  assinatura, validade e se ele foi emitido para este app. O atendente vem do token, nunca do corpo da requisição, e
-  cada um só vê os atendimentos que abriu (o de outro responde 404). Sem `GOOGLE_CLIENT_ID`, roda sem login, com
-  todos como atendente demo.
+- **Login opcional com o Google, sem senha própria:** a tela abre no modo demo, e o "Entrar" do topo leva ao botão do
+  Google. Com ele, o front manda o token de identidade, e a API confere assinatura, validade e se ele foi emitido para
+  este app. O atendente vem do token, nunca do corpo da requisição, e cada um só vê os atendimentos que abriu (o de
+  outro responde 404). Sem `GOOGLE_CLIENT_ID`, o "Entrar" não aparece.
 - **Resiliência e custo:** retentativa nos nós e no modelo para 429/500, limite de chamadas por execução e
   degradação elegante (sem memória, o atendimento segue).
 - **Custo e tracing:** cada atendimento soma os tokens do modelo e o custo estimado pela tabela de preços
@@ -103,7 +103,7 @@ cd web && npm install && npm start   # http://localhost:4200
 
 Para usar o Postgres, descomente `DATABASE_URL` no `.env`. Sem ela, a memória some ao reiniciar.
 
-Para ligar o login com o Google:
+Para ligar o login opcional com o Google:
 1. No [Google Cloud Console](https://console.cloud.google.com/auth/clients), crie um ID do cliente OAuth do tipo
    "Aplicativo da Web", com `http://localhost:4200` e `http://localhost` nas origens JavaScript autorizadas.
    Com o app em modo de teste, inclua as contas que vão entrar como usuários de teste.

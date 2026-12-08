@@ -39,9 +39,42 @@
   font-size: 0.75rem;
 }
 
+.entrar {
+  position: relative;
+}
+
+.discreto {
+  border-color: transparent;
+  background: transparent;
+  color: var(--tinta-suave);
+}
+
+.discreto:hover:not(:disabled),
+.discreto[aria-expanded='true'] {
+  color: var(--banco);
+}
+
+.painel-entrar {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  z-index: 10;
+  width: 17rem;
+  padding: 0.875rem 1rem 1rem;
+  border: 1px solid var(--borda);
+  border-radius: var(--raio);
+  background: var(--superficie);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--tinta) 14%, transparent);
+}
+
+.painel-entrar p {
+  margin: 0 0 0.75rem;
+  color: var(--tinta-suave);
+  font-size: 0.875rem;
+}
+
 .botao-google {
-  min-height: 44px;
-  margin-top: 1rem;
+  min-height: 32px;
 }
 
 .marca {

@@ -15,12 +15,31 @@
     @if (login.atendente() && atendimento.cliente()) {
       <button type="button" (click)="atendimento.novo()" [disabled]="atendimento.ocupado()">Novo atendimento</button>
     }
-    @if (login.clientId() && login.atendente(); as atendente) {
+    @if (login.token() && login.atendente(); as atendente) {
       <span class="conta" [title]="'Entrou com o Google como ' + atendente.nome">
         <span class="avatar" aria-hidden="true">{{ iniciais(atendente.nome) }}</span>
         {{ atendente.nome }}
       </span>
-      <button type="button" (click)="sair()" [disabled]="atendimento.ocupado()">Sair</button>
+      <button type="button" (click)="login.sair()" [disabled]="atendimento.ocupado()">Sair</button>
+    } @else if (login.clientId()) {
+      <div class="entrar" (keydown.escape)="entrando.set(false)">
+        <button
+          type="button"
+          class="discreto"
+          aria-controls="painel-entrar"
+          [attr.aria-expanded]="entrando()"
+          (click)="entrando.set(!entrando())"
+          [disabled]="atendimento.ocupado()"
+        >
+          Entrar
+        </button>
+        @if (entrando()) {
+          <div id="painel-entrar" class="painel-entrar">
+            <p>Opcional. Com a conta Google, os seus atendimentos ficam separados dos do modo demo.</p>
+            <div #botaoGoogle class="botao-google"></div>
+          </div>
+        }
+      </div>
     }
   </div>
 </header>
@@ -30,13 +49,7 @@
 }
 
 @if (!login.atendente()) {
-  @if (login.clientId()) {
-    <main class="escolha entrar">
-      <h2>Entre para atender</h2>
-      <p>Use a sua conta Google. Cada atendente vê só os atendimentos que abriu.</p>
-      <div #botaoGoogle class="botao-google"></div>
-    </main>
-  }
+  <!-- ainda perguntando à API quem é o atendente -->
 } @else if (atendimento.cliente()) {
   <main class="area">
     <app-conversa />

@@ -32,6 +32,9 @@ export class App implements OnInit {
   private readonly injector = inject(Injector);
 
   protected readonly criando = signal(false);
+  /** Painel do "Entrar" aberto, com o botão do Google. */
+  protected readonly entrando = signal(false);
+  private readonly atendenteId = computed(() => this.login.atendente()?.id);
   protected readonly segmentos = computed(() => [...new Set(this.atendimento.clientes().map((c) => c.segmento))]);
   private readonly campoNome = viewChild<ElementRef<HTMLInputElement>>('campoNome');
   private readonly botaoGoogle = viewChild<ElementRef<HTMLElement>>('botaoGoogle');
@@ -42,20 +45,19 @@ export class App implements OnInit {
       const onde = this.botaoGoogle()?.nativeElement;
       if (onde) untracked(() => this.login.mostrarBotao(onde));
     });
-    // entrou (ou a API roda sem login): carrega os clientes
+    // trocou de atendente (demo, Google ou de volta ao demo): o atendimento aberto era do anterior
     effect(() => {
-      if (this.login.atendente()) untracked(() => this.atendimento.carregarClientes());
+      if (!this.atendenteId()) return;
+      untracked(() => {
+        this.entrando.set(false);
+        this.atendimento.novo();
+        this.atendimento.carregarClientes();
+      });
     });
   }
 
   ngOnInit(): void {
     this.login.carregar();
-  }
-
-  /** Outra pessoa pode entrar em seguida: o atendimento aberto sai da tela (continua salvo no servidor). */
-  protected sair(): void {
-    this.atendimento.novo();
-    this.login.sair();
   }
 
   protected abrirFormulario(): void {

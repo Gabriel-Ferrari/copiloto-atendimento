@@ -185,7 +185,7 @@ def test_rascunho_chega_em_pedacos_enquanto_o_modelo_escreve(abrir_http):
     assert "".join(p["texto"] for p in pedacos) == dict(recebidos)["pendente"]["sugestao"]
 
 
-def test_login_google_separa_os_atendimentos(abrir_http):
+def test_login_opcional_separa_os_atendimentos(abrir_http):
     atendentes = {"token-maria": Atendente("google-1", "Maria"), "token-joao": Atendente("google-2", "João")}
 
     def verificar(token):
@@ -198,7 +198,7 @@ def test_login_google_separa_os_atendimentos(abrir_http):
 
     with abrir_http(login=LoginGoogle("cliente-teste", verificar)) as http:
         assert http.get("/api/login").json() == {"google_client_id": "cliente-teste"}  # público: o front precisa dele
-        assert http.get("/api/clientes").status_code == 401
+        assert http.get("/api/eu").json()["id"] == "atendente-demo"  # sem token: modo demo
         assert http.get("/api/clientes", headers=como("token-falso")).status_code == 401
         assert http.get("/api/eu", headers=como("token-maria")).json() == {"id": "google-1", "nome": "Maria"}
 
@@ -207,7 +207,7 @@ def test_login_google_separa_os_atendimentos(abrir_http):
         criado = http.post("/api/atendimentos", json=corpo, headers=como("token-maria")).json()
         base = f"/api/atendimentos/{criado['id']}"
         assert http.get(base, headers=como("token-maria")).status_code == 200
-        assert (
-            http.get(base, headers=como("token-joao")).status_code == 404
-        )  # de outro atendente: como se não existisse
+        # de outro atendente, ou do modo demo, responde como se não existisse
+        assert http.get(base, headers=como("token-joao")).status_code == 404
+        assert http.get(base).status_code == 404
         assert http.post(f"{base}/mensagens", json={"texto": "Oi"}, headers=como("token-joao")).status_code == 404

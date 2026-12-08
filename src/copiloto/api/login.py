@@ -1,4 +1,5 @@
-"""Quem é o atendente: ele entra com a conta Google, sem senha própria.
+"""Quem é o atendente. O login é opcional: sem token, ele é o atendente demo; com a conta Google, ele tem os
+próprios atendimentos, sem senha guardada aqui.
 
 O front recebe do Google um token de identidade (ID token, válido por 1 hora) e o manda em cada pedido. A API
 confere assinatura, emissor, validade e se o token foi emitido para este app. O `atendente_id` sai dele, nunca do
@@ -22,7 +23,8 @@ class Atendente:
     nome: str
 
 
-# shortcut: sem GOOGLE_CLIENT_ID, todos entram como este atendente; ligar o login antes de publicar a API
+# shortcut: quem não entra com o Google usa este atendente, e os atendimentos dele são de todos os que não entraram;
+# tornar o login obrigatório antes de publicar a API
 ATENDENTE_DEMO = Atendente(id="atendente-demo", nome="Atendente demo")
 
 
