@@ -26,3 +26,13 @@ class Configuracoes(BaseSettings):
     # mensagens por dia, no horário de Brasília; vazio é sem teto (o uso local). Na AWS, o link público tem teto.
     teto_diario_visitantes: int | None = None  # todos os visitantes juntos
     teto_diario_por_atendente: int | None = None  # cada visitante ou conta Google
+    # Especialistas em workers atrás de filas: o pedido vai pelo SNS para a fila SQS do assunto e a resposta volta pelo
+    # Redis. Desligado, rodam no processo do grafo. Os padrões são os do docker compose (`make filas`).
+    especialistas_remotos: bool = False
+    redis_url: str = "redis://localhost:6379/0"
+    # o ElastiCache Serverless só aceita cliente que fala o protocolo de cluster; o Redis do docker compose, não
+    redis_cluster: bool = False
+    fila_endpoint: str | None = "http://localhost:5000"  # o emulador (moto); vazio é a AWS de verdade
+    fila_topico: str = "copiloto-pedidos"  # no emulador, o nome; na AWS, o ARN do tópico que o CDK criou
+    fila_prefixo: str = "copiloto-"  # a fila de cada assunto é <prefixo><assunto>, com a DLQ <prefixo><assunto>-dlq
+    fila_espera_segundos: float = 120  # quanto o nó espera o worker antes de desistir

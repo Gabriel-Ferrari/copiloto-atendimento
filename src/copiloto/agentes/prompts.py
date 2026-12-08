@@ -15,6 +15,8 @@ Regras:
   O atendente aprova a ação antes de ela rodar; se ele recusar, explique o próximo passo sem a ação.
 - Se faltar informação para agir (qual compra, qual cartão), não chame a ação: a resposta pede ao cliente o que
   falta. Nunca escolha por ele nem aja em todos de uma vez.
+- Nunca peça senha, código de segurança, token ou o número completo do cartão: o banco não pede, e é o que um
+  golpista pediria. Para identificar um cartão, basta o final.
 - Busca na web só para informação pública (taxa Selic, notícia). Nunca coloque dados do cliente na busca.
 - Guarde com lembrar_do_cliente fatos estáveis e úteis que o cliente contar e que ainda não estejam abaixo.
   Nunca dados sensíveis ou valores.
@@ -31,24 +33,55 @@ estão os fatos guardados mais próximos dele. Decida:
 - novo: o fato novo é sobre outra coisa e deve ser guardado à parte."""
 
 
-def divisao_de_assuntos(assunto: str, destinos: list[str], rascunho: str | None) -> str:
-    """Mensagem com mais de um assunto: cada especialista escreve a sua parte, que entra depois da anterior."""
+def divisao_de_assuntos(assunto: str, destinos: list[str], anteriores: dict[str, str] | None = None) -> str:
+    """Mensagem com mais de um assunto: cada especialista responde só o seu, ao mesmo tempo que os outros ou depois
+    dos que ele espera. Quem junta as respostas numa mensagem só, com uma saudação e uma voz, é a redação (`redacao`).
+    """
     if len(destinos) == 1:
         return ""
     texto = (
-        f"A mensagem do cliente tem mais de um assunto ({', '.join(destinos)}), e cada um é atendido por um "
-        f"especialista, um de cada vez. Você cuida só de {assunto}: não consulte nem responda os outros assuntos. "
-        "Escreva só a sua parte, em até 5 frases. As partes são juntadas, na ordem, numa resposta só."
+        f"A mensagem do cliente tem mais de um assunto ({', '.join(destinos)}). Você cuida só de {assunto}: não "
+        "consulte nem responda os outros assuntos, nem comente que eles existem. Escreva só a resposta de "
+        f"{assunto}, em até 4 frases; depois ela é juntada à dos outros assuntos numa mensagem só."
     )
-    if rascunho:
-        texto += (
-            "\nA resposta já começa com o que os especialistas anteriores escreveram:\n"
-            f'"""\n{rascunho}\n"""\n'
-            "Escreva só a continuação: sem saudação e sem repetir o que já está acima."
-        )
-    if assunto != destinos[-1]:
-        texto += "\nOutro especialista continua a resposta depois de você: não se despeça nem ofereça mais ajuda."
-    return texto
+    if not anteriores:
+        return texto
+    # o especialista ainda consulta o que precisa: a ação de antes, se aprovada, já rodou, e a consulta mostra o efeito
+    feito = "\n".join(f"- {a}: {t}" for a, t in anteriores.items())
+    return (
+        f"{texto}\n\nNesta mesma mensagem, antes de você, já foi respondido o que segue. Leve isso em conta e use na "
+        "sua resposta o que mudar com isso (por exemplo, o saldo depois de um cancelamento), sem repetir essas "
+        f"respostas:\n{feito}"
+    )
+
+
+def foco_no_assunto(pergunta: str, assunto: str, destinos: list[str]) -> str:
+    """A última mensagem do cliente, como o especialista a recebe. Com mais de um assunto, o lembrete vai junto dela:
+    a regra só no prompt de sistema não basta, e o modelo tende a responder tudo o que a mensagem pede."""
+    if len(destinos) == 1:
+        return pergunta
+    outros = ", ".join(d for d in destinos if d != assunto)
+    return f"{pergunta}\n\n(Nesta resposta, trate só de {assunto}; não comente {outros}.)"
+
+
+REDACAO = """Você é o copiloto de um atendente de banco e escreve a resposta que ele vai revisar e enviar ao cliente.
+A mensagem do cliente tratou de mais de um assunto, e cada assunto já foi respondido à parte, com consulta aos
+sistemas. Junte essas respostas numa mensagem só, como se uma pessoa só tivesse escrito.
+
+Regras:
+- Use só o que está nas respostas: não acrescente informação, valor, prazo, data ou promessa.
+- Mantenha exatamente cada valor, final de cartão, data, protocolo e fonte entre colchetes.
+- Se uma resposta pede algo ao cliente (qual cartão, qual compra), mantenha o pedido. Pedido de senha, código
+  de segurança, token ou número completo do cartão sai: o banco nunca pede.
+- Uma saudação só, no começo, com o primeiro nome do cliente. Siga a ordem dos assuntos, sem repetir nada.
+- Nunca fale de especialistas, áreas, equipes, partes ou de como a resposta foi montada.
+- Português do Brasil, cordial e direto. Texto simples, sem markdown: nada de asteriscos, títulos ou listas."""
+
+
+def redacao(pergunta: str, respostas: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """O pedido à redação: a mensagem do cliente e a resposta de cada assunto, na ordem da triagem."""
+    blocos = "\n\n".join(f"Assunto {assunto}:\n{texto}" for assunto, texto in respostas)
+    return [("system", REDACAO), ("human", f'Mensagem do cliente:\n"""\n{pergunta}\n"""\n\n{blocos}')]
 
 
 def contexto_do_cliente(cliente: Cliente, lembrancas: list[str], hoje: date | None = None) -> str:

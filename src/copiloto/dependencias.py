@@ -2,23 +2,26 @@
 
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any
 
 from botocore.config import Config
 from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
+from langchain_core.tools import BaseTool
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langchain_tavily import TavilySearch
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.store.base import BaseStore
 
 from copiloto.api.login import LoginGoogle, login_google
 from copiloto.api.teto import SEM_TETO, TetoDiario
 from copiloto.config import Configuracoes
-from copiloto.dados.banco_em_memoria import BancoEmMemoria
+from copiloto.dados.banco_postgres import abrir_banco
 from copiloto.dominio import Banco
+from copiloto.fila.transporte import abrir_transporte
 from copiloto.grafo.montagem import montar_grafo
 from copiloto.memoria.conhecimento import carregar_conhecimento
 from copiloto.memoria.persistencia import abrir_persistencia
@@ -33,6 +36,18 @@ class Dependencias:
     store: BaseStore
     login: LoginGoogle | None = None  # None: sem login, só visitantes
     teto: TetoDiario = SEM_TETO
+
+
+@dataclass(frozen=True)
+class Recursos:
+    """O que a API e o worker dos especialistas usam igual: modelos, banco, memória e busca na web."""
+
+    modelo: BaseChatModel
+    reservas: list[BaseChatModel]
+    banco: Banco
+    store: BaseStore
+    checkpointer: BaseCheckpointSaver
+    busca_web: BaseTool | None
 
 
 def criar_modelo(nome: str, cfg: Configuracoes, **extra: Any) -> BaseChatModel | None:
@@ -53,8 +68,7 @@ def criar_modelo(nome: str, cfg: Configuracoes, **extra: Any) -> BaseChatModel |
 
 
 @asynccontextmanager
-async def abrir_dependencias(cfg: Configuracoes | None = None) -> AsyncIterator[Dependencias]:
-    cfg = cfg or Configuracoes()
+async def abrir_recursos(cfg: Configuracoes) -> AsyncIterator[Recursos]:
     chave = cfg.google_api_key.get_secret_value()
     nomes = [cfg.modelo, *filter(None, (n.strip() for n in cfg.modelos_reserva.split(",")))]
     modelo, *reservas = [m for nome in nomes if (m := criar_modelo(nome, cfg))]
@@ -71,13 +85,30 @@ async def abrir_dependencias(cfg: Configuracoes | None = None) -> AsyncIterator[
         log.info(
             "Persistência: %s. Trechos indexados agora: %d.", "Postgres" if cfg.database_url else "memória", indexados
         )
-        banco = BancoEmMemoria.do_arquivo()
-        grafo = montar_grafo(
-            modelo=modelo, reservas=reservas, banco=banco, store=store, checkpointer=checkpointer, busca_web=busca_web
-        )
         log.info("Fila de modelos: %s.", " > ".join(nomes))
+        with abrir_banco(cfg.database_url) as banco:
+            yield Recursos(modelo, reservas, banco, store, checkpointer, busca_web)
+
+
+@asynccontextmanager
+async def abrir_dependencias(cfg: Configuracoes | None = None) -> AsyncIterator[Dependencias]:
+    cfg = cfg or Configuracoes()
+    async with (
+        abrir_recursos(cfg) as r,
+        abrir_transporte(cfg) if cfg.especialistas_remotos else nullcontext() as transporte,
+    ):
+        grafo = montar_grafo(
+            modelo=r.modelo,
+            reservas=r.reservas,
+            banco=r.banco,
+            store=r.store,
+            checkpointer=r.checkpointer,
+            busca_web=r.busca_web,
+            transporte=transporte,  # sem ele, os especialistas rodam aqui mesmo
+        )
+        log.info("Especialistas: %s.", "nos workers, pelas filas" if transporte else "no processo da API")
         if not cfg.google_client_id:
             log.warning("Sem GOOGLE_CLIENT_ID: API sem login, todos entram como o atendente demo.")
         login = login_google(cfg.google_client_id) if cfg.google_client_id else None
         teto = TetoDiario(cfg.teto_diario_visitantes, cfg.teto_diario_por_atendente)
-        yield Dependencias(grafo=grafo, banco=banco, store=store, login=login, teto=teto)
+        yield Dependencias(grafo=grafo, banco=r.banco, store=r.store, login=login, teto=teto)

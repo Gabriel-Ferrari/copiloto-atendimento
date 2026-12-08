@@ -16,5 +16,28 @@ services:
       interval: 2s
       retries: 15
 
+  # Especialistas em workers (`make filas`): o perfil deixa os dois fora do `docker compose up` do banco.
+  # O moto emula SNS e SQS (filtro por atributo e DLQ inclusos) em memória: reiniciou, o worker recria as filas.
+  moto:
+    image: motoserver/moto:5.2.7
+    profiles: [filas]
+    ports:
+      - "5000:5000"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:5000/moto-api/ >/dev/null"]
+      interval: 2s
+      retries: 15
+
+  # as respostas dos workers (pub/sub) e a cópia guardada para o nó que roda de novo
+  redis:
+    image: redis:8-alpine
+    profiles: [filas]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 15
+
 volumes:
   dados:

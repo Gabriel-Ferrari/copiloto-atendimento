@@ -1,0 +1,158 @@
+"""Especialistas em workers atrás de filas: SNS com filtro por assunto, SQS com DLQ e as respostas pelo Redis.
+
+Sem rede: o moto faz o papel da AWS, o fakeredis o do Redis, e o modelo é o falso dos outros testes.
+"""
+
+import asyncio
+import json
+from contextlib import asynccontextmanager, suppress
+
+import boto3
+import pytest
+from fakeredis import FakeAsyncRedis
+from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
+from moto import mock_aws
+
+from copiloto.agentes.especialistas import criar_agente, especialistas_do_banco
+from copiloto.api.eventos import pendencia, retomada
+from copiloto.fila.no import no_especialista_remoto
+from copiloto.fila.transporte import Transporte, criar_filas, pedido_para_json
+from copiloto.fila.worker import RESPOSTAS, Worker
+from copiloto.grafo import montagem
+from copiloto.memoria.registro import RegistroDeAcoes
+
+from .conftest import chamada, modelo
+
+ASSUNTOS = ["pix", "cartoes", "conta"]
+
+
+@pytest.fixture
+async def transporte():
+    with mock_aws():
+        sns, sqs = boto3.client("sns", region_name="us-east-1"), boto3.client("sqs", region_name="us-east-1")
+        redis = FakeAsyncRedis()
+        yield Transporte(sns, sqs, redis, sns.create_topic(Name="copiloto-pedidos")["TopicArn"], espera=10)
+        await redis.aclose()
+
+
+@pytest.fixture
+def filas(transporte) -> dict[str, str]:
+    # visibilidade zero: a mensagem que falhou volta na hora, sem esperar
+    return criar_filas(transporte.sns, transporte.sqs, transporte.topico_arn, "copiloto-", ASSUNTOS, visibilidade=0)
+
+
+@pytest.fixture
+def worker(transporte, store, banco):
+    def _worker(*respostas: AIMessage) -> Worker:
+        especialistas = especialistas_do_banco(banco, RegistroDeAcoes(store))
+        saver = InMemorySaver()
+        agentes = {e.nome: criar_agente(modelo(respostas), e, [], store, checkpointer=saver) for e in especialistas}
+        return Worker(transporte, agentes, banco, store, espera_fila=1)
+
+    return _worker
+
+
+@asynccontextmanager
+async def rodando(worker: Worker, filas: dict[str, str]):
+    tarefa = asyncio.create_task(worker.consumir(filas))
+    try:
+        yield
+    finally:
+        tarefa.cancel()
+        with suppress(asyncio.CancelledError):
+            await tarefa
+
+
+def corpo(assunto: str, texto: str, cliente_id: str = "c-001", passo: int = 0) -> dict:
+    pedido = {"messages": [HumanMessage(texto)], "destinos": [assunto]}
+    return {
+        "assunto": assunto,
+        "conversa": f"t1:{assunto}:tarefa",
+        "passo": passo,
+        "decisoes": None,
+        "contexto": {"cliente_id": cliente_id, "atendente_id": "atendente-teste"},
+        "pedido": pedido_para_json(pedido),
+    }
+
+
+def mensagens(sqs, url: str) -> list[dict]:
+    return sqs.receive_message(QueueUrl=url, MaxNumberOfMessages=10).get("Messages", [])
+
+
+async def test_filtro_entrega_so_na_fila_do_assunto(transporte, filas):
+    await transporte.publicar(corpo("cartoes", "Perdi meu cartão"))
+
+    (recebida,) = mensagens(transporte.sqs, filas["cartoes"])
+    assert json.loads(recebida["Body"])["assunto"] == "cartoes"  # raw: o corpo chega sem o envelope do SNS
+    assert mensagens(transporte.sqs, filas["pix"]) == mensagens(transporte.sqs, filas["conta"]) == []
+
+
+async def test_worker_responde_na_correlacao_e_apaga_a_mensagem(transporte, filas, worker):
+    w = worker(AIMessage("Ana, seu saldo é R$ 2.350,00."))
+    # uma rodada só, até apagar a mensagem; o pedido publica enquanto ela espera (long polling)
+    resposta, _ = await asyncio.gather(transporte.pedir(corpo("conta", "Qual meu saldo?")), w.rodada(filas["conta"]))
+
+    assert resposta["parte"]["texto"] == "Ana, seu saldo é R$ 2.350,00."
+    assert await transporte.guardada("t1:conta:tarefa:0") == resposta  # o nó que rodar de novo lê daqui
+    assert mensagens(transporte.sqs, filas["conta"]) == []
+
+
+async def test_falha_vai_para_a_dlq_depois_das_tentativas(transporte, filas, worker):
+    w = worker(AIMessage("nunca chega aqui"))
+    await transporte.publicar(corpo("pix", "Quero o meu Pix de volta", cliente_id="c-nao-existe"))
+    for _ in range(4):  # três recebimentos que falham; no quarto, o SQS já moveu para a DLQ
+        await w.rodada(filas["pix"])
+
+    dlq = transporte.sqs.get_queue_url(QueueName="copiloto-pix-dlq")["QueueUrl"]
+    assert len(mensagens(transporte.sqs, dlq)) == 1
+    assert mensagens(transporte.sqs, filas["pix"]) == []
+    assert await transporte.guardada("t1:pix:tarefa:0") is None
+
+
+async def test_pedido_repetido_nao_chama_o_modelo_de_novo(transporte, filas, worker, store):
+    # um roteiro só com a chamada sensível: se o worker chamasse o modelo de novo, o roteiro acabaria
+    w = worker(chamada("bloquear_cartao", final_cartao="4821", motivo="perdi"))
+    pedido = corpo("cartoes", "Perdi meu cartão")
+    async with rodando(w, filas):
+        primeira = await transporte.pedir(pedido)
+        await transporte.redis.flushall()  # o Redis esqueceu: vale a cópia do store
+        do_store = await transporte.pedir(pedido)
+        await transporte.redis.flushall()
+        await store.adelete(RESPOSTAS, "t1:cartoes:tarefa:0")  # o worker caiu antes de guardar: vale o checkpointer
+        do_checkpointer = await transporte.pedir(pedido)
+
+    assert primeira == do_store == do_checkpointer
+    assert primeira["pausa"]["action_requests"][0]["name"] == "bloquear_cartao"
+
+
+async def test_grafo_com_especialistas_remotos_pausa_e_retoma(
+    transporte, filas, worker, store, banco, ana, monkeypatch
+):
+    # a ligação que o montar_grafo ganha no modo remoto: o nó de cada especialista passa a ser o remoto
+    monkeypatch.setattr(montagem, "no_especialista", lambda assunto, *_: no_especialista_remoto(assunto, transporte))
+    grafo = montagem.montar_grafo(modelo=modelo(), banco=banco, store=store, checkpointer=InMemorySaver())
+    w = worker(
+        chamada("bloquear_cartao", final_cartao="4821", motivo="roubo"),
+        chamada("abrir_contestacao", transacao_id="t-1002", motivo="não reconheço"),
+        AIMessage("Ana, bloqueei o cartão e abri a contestação da compra."),
+    )
+    config = {"configurable": {"thread_id": "t1"}}
+    entrada = {"messages": [HumanMessage("Roubaram meu cartão e fizeram uma compra")]}
+    registro = RegistroDeAcoes(store)
+
+    async with rodando(w, filas):
+        await grafo.ainvoke(entrada, config, context=ana)
+        # duas pausas seguidas no agente do worker; a API lê e responde cada uma como no modo local
+        for acao in ("bloquear_cartao", "abrir_contestacao"):
+            pendente = pendencia(await grafo.aget_state(config))
+            assert [(a["nome"], a["especialista"]) for a in pendente["acoes"]] == [(acao, "cartoes")]
+            decisoes = [(a, {"type": "approve"}) for a in pendente["acoes"]]
+            await grafo.ainvoke(Command(resume=retomada(decisoes)), config, context=ana)
+
+    (pausa,) = (await grafo.aget_state(config)).interrupts
+    assert pausa.value["tipo"] == "revisao"
+    assert pausa.value["sugestao"] == "Ana, bloqueei o cartão e abri a contestação da compra."
+    assert registro.buscar("c-001", "bloqueio", "4821") is not None
+    assert registro.buscar("c-001", "contestacao", "t-1002") is not None

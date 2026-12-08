@@ -65,6 +65,11 @@ export class Painel {
     this.apagando.set(null);
   }
 
+  /** "Conta espera Pix": o assunto que só começa com o resultado de outro, na onda seguinte. */
+  protected esperas(espera: Record<string, string[]>): string[] {
+    return Object.entries(espera).map(([assunto, antes]) => `${rotulo(assunto)} espera ${rotulos(antes)}`);
+  }
+
   protected descrever(args: Record<string, unknown>): string {
     return argumentos(args)
       .map(({ chave, valor }) => `${chave}: ${valor}`)

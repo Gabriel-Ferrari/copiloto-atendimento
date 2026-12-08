@@ -19,6 +19,9 @@
               <strong>Encaminhou para {{ rotulos(p.destinos) }}</strong>
               <span class="selo" [class.regra]="p.por === 'regra'">{{ p.por === 'regra' ? 'por regra' : 'pelo modelo' }}</span>
               <small>{{ p.motivo }}</small>
+              @for (e of esperas(p.espera); track e) {
+                <small>{{ e }}</small>
+              }
             }
             @case ('ferramenta') {
               <strong>{{ rotulo(p.nome) }}</strong>
@@ -45,9 +48,9 @@
               </details>
             }
             @case ('sugestao') {
-              @if (p.proximo) {
+              @if (atendimento.destinos().length > 1) {
                 <strong>Parte de {{ rotulo(p.especialista) }} pronta</strong>
-                <small>Agora {{ rotulo(p.proximo) }} completa o rascunho</small>
+                <small>Os assuntos independentes são escritos ao mesmo tempo; as partes entram na ordem da triagem</small>
               } @else {
                 <strong>Rascunho pronto</strong>
                 <small>{{ rotulo(p.especialista) }}</small>

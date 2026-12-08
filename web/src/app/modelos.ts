@@ -12,11 +12,11 @@ export interface MensagemDaConversa {
 }
 
 export type Passo =
-  | { etapa: 'triagem'; destinos: string[]; por: 'regra' | 'modelo'; motivo: string }
-  | { etapa: 'ferramenta'; nome: string; args: Record<string, unknown> }
-  | { etapa: 'resultado'; nome: string; texto: string }
-  | { etapa: 'sugestao'; especialista: string; proximo: string | null }
-  | { etapa: 'editada'; nome: string; args: Record<string, unknown> }
+  | { etapa: 'triagem'; destinos: string[]; espera: Record<string, string[]>; por: 'regra' | 'modelo'; motivo: string }
+  | { etapa: 'ferramenta'; especialista: string; nome: string; args: Record<string, unknown> }
+  | { etapa: 'resultado'; especialista: string; nome: string; texto: string }
+  | { etapa: 'sugestao'; especialista: string }
+  | { etapa: 'editada'; especialista: string; nome: string; args: Record<string, unknown> }
   | { etapa: 'descartada' };
 
 /** Pedaço do rascunho que chega enquanto o modelo escreve (evento `texto`). */

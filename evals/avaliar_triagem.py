@@ -1,5 +1,6 @@
 """Avalia a triagem contra um conjunto de referência (evals/triagem.jsonl), com o modelo de verdade.
 
+Confere os assuntos e, nos casos com mais de um, quem espera quem ("espera"; sem ela, ninguém espera).
 Rode antes e depois de mexer no prompt, nas descrições dos especialistas ou nas regras:
     uv run python evals/avaliar_triagem.py
 """
@@ -36,6 +37,7 @@ async def main() -> None:
     decisoes = await asyncio.gather(*(triagem.decidir([HumanMessage(c["texto"])]) for c in casos))
 
     total, certos = Counter(), Counter()
+    dependencias = []  # com mais de um assunto: acertou também quem espera quem (sem "espera", ninguém espera)
     for caso, decisao in zip(casos, decisoes, strict=True):
         # um assunto: "esperado" é o destino; mais de um: a lista, em qualquer ordem
         esperado = caso["esperado"] if isinstance(caso["esperado"], list) else [caso["esperado"]]
@@ -44,11 +46,16 @@ async def main() -> None:
         total[grupo] += 1
         certos[grupo] += ok
         marca = "ok  " if ok else "ERRO"
-        print(f"{marca} [{decisao.por:6}] {'+'.join(esperado):14} -> {'+'.join(decisao.destinos):14} {caso['texto']}")
+        linha = f"{marca} [{decisao.por:6}] {'+'.join(esperado):14} -> {'+'.join(decisao.destinos):14} {caso['texto']}"
+        if len(esperado) > 1:
+            dependencias.append(decisao.espera == caso.get("espera", {}))
+            linha += f"\n     espera {caso.get('espera', {})} -> {decisao.espera}{'' if dependencias[-1] else '  ERRO'}"
+        print(linha)
     acertos = sum(certos.values())
     por_regra = sum(d.por == "regra" for d in decisoes)
     print(f"\nAcerto: {acertos}/{len(casos)} ({acertos / len(casos):.0%}). Decididos por regra: {por_regra}.")
     print("Por grupo: " + ", ".join(f"{g} {certos[g]}/{n}" for g, n in total.items()))
+    print(f"Dependências, nos casos com mais de um assunto: {sum(dependencias)}/{len(dependencias)}.")
 
 
 if __name__ == "__main__":

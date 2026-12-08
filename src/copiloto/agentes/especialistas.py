@@ -19,6 +19,7 @@ from langchain.agents.middleware import (
 )
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.store.base import BaseStore
 
@@ -85,6 +86,8 @@ def criar_agente(
     comuns: Sequence[BaseTool],
     store: BaseStore,
     reservas: Sequence[BaseChatModel] = (),
+    # None: o agente usa o checkpointer do grafo que o chama. O worker passa o seu, para a pausa durar entre processos
+    checkpointer: BaseCheckpointSaver | None = None,
 ) -> CompiledStateGraph:
     @dynamic_prompt
     def prompt_com_cliente(request: ModelRequest) -> str:
@@ -105,5 +108,6 @@ def criar_agente(
         state_schema=EstadoDoEspecialista,
         context_schema=Contexto,
         store=store,
+        checkpointer=checkpointer,
         name=especialista.nome,
     )

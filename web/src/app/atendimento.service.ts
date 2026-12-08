@@ -26,14 +26,29 @@ export class AtendimentoService {
   readonly atendimentoId = signal<string | null>(null);
   readonly mensagens = signal<MensagemDaConversa[]>([]);
   readonly passos = signal<Passo[]>([]);
-  /** O rascunho enquanto o modelo escreve, uma parte por especialista. O que vale é a sugestão da revisão. */
+  /**
+   * O rascunho enquanto o modelo escreve, uma parte por especialista. Eles escrevem ao mesmo tempo; as partes aparecem
+   * na ordem da triagem, a mesma da resposta juntada. O que vale é a sugestão da revisão.
+   */
   readonly partes = signal<ParteDoRascunho[]>([]);
-  readonly rascunhoAoVivo = computed(() =>
-    this.partes()
+  /** Os assuntos da última triagem, na ordem. */
+  readonly destinos = computed(
+    () =>
+      this.passos()
+        .filter((p) => p.etapa === 'triagem')
+        .at(-1)?.destinos ?? [],
+  );
+  readonly rascunhoAoVivo = computed(() => {
+    // com mais de um assunto, o `juntar` reescreve as respostas numa só: quando ele começa, vale o texto dele
+    const redacao = this.partes().find((p) => p.especialista === 'juntar');
+    if (redacao) return redacao.texto.trim();
+    const ordem = this.destinos();
+    return [...this.partes()]
+      .sort((a, b) => ordem.indexOf(a.especialista) - ordem.indexOf(b.especialista))
       .map((p) => p.texto.trim())
       .filter(Boolean)
-      .join('\n\n'),
-  );
+      .join('\n\n');
+  });
   readonly pendente = signal<Pendencia | null>(null);
   readonly memoria = signal<MemoriaDoCliente | null>(null);
   readonly consumo = signal<Consumo | null>(null);
@@ -143,21 +158,21 @@ export class AtendimentoService {
 
   private escrever({ especialista, texto }: PedacoDoRascunho): void {
     this.partes.update((partes) => {
-      const ultima = partes.at(-1);
-      if (ultima?.especialista === especialista && !ultima.pronta) {
-        return [...partes.slice(0, -1), { ...ultima, texto: ultima.texto + texto }];
-      }
-      return [...partes, { especialista, texto, pronta: false }];
+      const parte = partes.find((p) => p.especialista === especialista);
+      if (!parte) return [...partes, { especialista, texto, pronta: false }];
+      return parte.pronta ? partes : partes.map((p) => (p === parte ? { ...p, texto: p.texto + texto } : p));
     });
   }
 
   private registrar(passo: Passo): void {
     this.passos.update((p) => [...p, passo]);
-    const ultima = this.partes().at(-1);
-    if (!ultima || ultima.pronta) return;
-    // texto escrito antes de chamar uma ferramenta não entra na resposta
-    if (passo.etapa === 'ferramenta') this.partes.update((p) => [...p.slice(0, -1), { ...ultima, texto: '' }]);
-    else if (passo.etapa === 'sugestao') this.partes.update((p) => [...p.slice(0, -1), { ...ultima, pronta: true }]);
+    if (passo.etapa !== 'ferramenta' && passo.etapa !== 'sugestao') return;
+    // texto escrito antes de chamar uma ferramenta não entra na resposta; a parte fica pronta quando o especialista
+    // termina
+    const mudanca = passo.etapa === 'ferramenta' ? { texto: '' } : { pronta: true };
+    this.partes.update((partes) =>
+      partes.map((p) => (p.especialista === passo.especialista && !p.pronta ? { ...p, ...mudanca } : p)),
+    );
   }
 
   /** Apaga um fato da memória do cliente, a pedido dele. Não dá para desfazer. */

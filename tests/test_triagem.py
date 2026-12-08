@@ -52,8 +52,9 @@ def test_sem_regra_fica_para_o_modelo(triagem, texto):
 
 
 class ClassificadorFalso:
-    def __init__(self, categorias: list[str]) -> None:
-        self.saida = SimpleNamespace(categorias=categorias, motivo="Teste.")
+    def __init__(self, categorias: list[str], dependencias: list[tuple[str, str]] = ()) -> None:
+        pares = [SimpleNamespace(assunto=a, espera=e) for a, e in dependencias]
+        self.saida = SimpleNamespace(categorias=categorias, dependencias=pares, motivo="Teste.")
 
     async def ainvoke(self, mensagens):
         return self.saida
@@ -71,3 +72,32 @@ async def test_modelo_manda_um_especialista_por_assunto(triagem, categorias, des
     triagem._classificador = ClassificadorFalso(categorias)
     decisao = await triagem.decidir([HumanMessage("qual meu limite do pix e quais são meus cartões?")])
     assert (decisao.destinos, decisao.por) == (destinos, "modelo")
+
+
+@pytest.mark.parametrize(
+    ("categorias", "dependencias", "destinos", "espera"),
+    [
+        # "cancela o Pix agendado e me diz como fica meu saldo": conta roda depois, e a resposta segue essa ordem
+        (["conta", "pix"], [("conta", "pix")], ("pix", "conta"), {"conta": ["pix"]}),
+        (["pix", "cartoes"], [], ("pix", "cartoes"), {}),  # independentes: nada espera
+        # dependência de assunto fora da mensagem, de si mesmo ou repetida não vale
+        (
+            ["pix", "conta"],
+            [("conta", "cartoes"), ("pix", "pix"), ("conta", "pix"), ("conta", "pix")],
+            ("pix", "conta"),
+            {"conta": ["pix"]},
+        ),
+        # ciclo: ninguém sabe quem vem antes, então os dois rodam juntos; o que espera o ciclo continua esperando
+        (
+            ["pix", "conta", "cartoes"],
+            [("pix", "conta"), ("conta", "pix"), ("cartoes", "conta")],
+            ("pix", "conta", "cartoes"),
+            {"cartoes": ["conta"]},
+        ),
+        (["fora_escopo"], [("fora_escopo", "fora_escopo")], ("fora_escopo",), {}),
+    ],
+)
+async def test_dependencias_do_modelo_sao_saneadas(triagem, categorias, dependencias, destinos, espera):
+    triagem._classificador = ClassificadorFalso(categorias, dependencias)
+    decisao = await triagem.decidir([HumanMessage("cancela o Pix agendado e me diz como fica meu saldo")])
+    assert (decisao.destinos, decisao.espera) == (destinos, espera)

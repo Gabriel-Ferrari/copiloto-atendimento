@@ -13,7 +13,7 @@ from langchain_core.messages import HumanMessage
 from langgraph.types import Command
 
 from copiloto.api import esquemas as e
-from copiloto.api.eventos import config_do, executar, pendencia
+from copiloto.api.eventos import config_do, executar, pendencia, retomada
 from copiloto.api.login import ATENDENTE_DEMO, Atendente, TokenInvalido, visitante
 from copiloto.consumo import consumo_do_atendimento
 from copiloto.dependencias import Dependencias, abrir_dependencias
@@ -91,15 +91,16 @@ def _esperando(tipo: str | None):
     return verificar
 
 
-async def _decisoes(atendimento_id: str, corpo: e.DecisoesDeAcoes, deps: Deps) -> list[dict[str, Any]]:
-    """Uma decisão por ação pendente, na mesma ordem: o HumanInTheLoopMiddleware casa as duas listas pela posição."""
+async def _decisoes(atendimento_id: str, corpo: e.DecisoesDeAcoes, deps: Deps) -> list[tuple[dict, dict]]:
+    """(ação pendente, decisão): uma decisão por ação, na mesma ordem. O HumanInTheLoopMiddleware de cada especialista
+    casa as listas pela posição."""
     acoes = (await _pendente(deps, atendimento_id) or {}).get("acoes", [])
     if len(corpo.decisoes) != len(acoes):
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             f"Há {len(acoes)} ações pendentes: mande uma decisão para cada, na mesma ordem.",
         )
-    return [_decisao(d, acao) for d, acao in zip(corpo.decisoes, acoes, strict=True)]
+    return [(acao, _decisao(d, acao)) for d, acao in zip(corpo.decisoes, acoes, strict=True)]
 
 
 def _decisao(decisao: e.DecisaoDeAcao, acao: dict[str, Any]) -> dict[str, Any]:
@@ -208,17 +209,16 @@ async def enviar_mensagem(
 async def decidir_acoes(
     atendimento_id: str,
     contexto: Annotated[Contexto, Depends(_esperando("acoes"))],  # antes de _decisoes: 409 vem primeiro
-    decisoes: Annotated[list[dict[str, Any]], Depends(_decisoes)],
+    decisoes: Annotated[list[tuple[dict, dict]], Depends(_decisoes)],
     deps: Deps,
 ) -> AsyncIterable[ServerSentEvent]:
-    for d in decisoes:
+    for acao, d in decisoes:
         # o modelo continua com a chamada que propôs; a trilha mostra os dados que vão rodar de fato
         if d["type"] == "edit":
             corrigida = d["edited_action"]
-            yield ServerSentEvent(
-                data={"etapa": "editada", "nome": corrigida["name"], "args": corrigida["args"]}, event="passo"
-            )
-    async for evento in executar(deps.grafo, Command(resume={"decisions": decisoes}), contexto, atendimento_id):
+            dados = {"etapa": "editada", "especialista": acao["especialista"], "nome": corrigida["name"]}
+            yield ServerSentEvent(data={**dados, "args": corrigida["args"]}, event="passo")
+    async for evento in executar(deps.grafo, Command(resume=retomada(decisoes)), contexto, atendimento_id):
         yield evento
 
 

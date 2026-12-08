@@ -1,10 +1,11 @@
 """Monta o grafo do atendimento:
 
-    START → triagem → (cartoes | pix | conta) ⟲ → revisao → END
+    START → triagem → despachar ⇄ (cartoes ‖ pix ‖ conta) ; despachar → juntar → revisao → END
                     → (seguranca | fora_escopo | boas_vindas) → revisao
 
-A triagem manda para o primeiro destino com Command(goto=...). Com mais de um assunto, os especialistas
-respondem um de cada vez: depois de cada um, `proximo_assunto` escolhe o próximo da fila ou a revisão.
+O `despachar` chama os especialistas em ondas, com Command(goto=[Send(...)]): na mesma onda, todos ao mesmo tempo;
+quem espera o resultado de outro assunto vai na onda seguinte, com esse resultado no pedido. Depois da última onda,
+o `juntar` redige uma resposta só, na ordem da triagem e numa voz só.
 Cada especialista é um agente com as próprias ferramentas; ações sensíveis pausam dentro dele para o
 atendente aprovar. Toda resposta passa pela revisão do atendente antes de chegar ao cliente.
 """
@@ -22,13 +23,16 @@ from langgraph.types import RetryPolicy
 from copiloto.agentes.especialistas import Especialista, criar_agente, especialistas_do_banco
 from copiloto.agentes.triagem import Triagem
 from copiloto.dominio import Banco, Contexto
+from copiloto.fila.no import no_especialista_remoto
+from copiloto.fila.transporte import Transporte
 from copiloto.grafo.estado import Estado
 from copiloto.grafo.nos import (
     RESPOSTAS_FIXAS,
+    despachar,
     no_especialista,
+    no_juntar,
     no_resposta_fixa,
     no_triagem,
-    proximo_assunto,
     revisao,
 )
 from copiloto.memoria.cliente import consolidador, ferramenta_lembrar
@@ -48,6 +52,7 @@ def montar_grafo(
     checkpointer: BaseCheckpointSaver | None = None,
     busca_web: BaseTool | None = None,
     especialistas: Sequence[Especialista] | None = None,
+    transporte: Transporte | None = None,
 ) -> CompiledStateGraph:
     especialistas = especialistas or especialistas_do_banco(banco, RegistroDeAcoes(store))
     comuns = [
@@ -57,25 +62,33 @@ def montar_grafo(
     ]
 
     grafo = StateGraph(Estado, context_schema=Contexto)
-    destinos = (*(e.nome for e in especialistas), *RESPOSTAS_FIXAS)
+    nomes = tuple(e.nome for e in especialistas)
     grafo.add_node(
         "triagem",
         no_triagem(Triagem(modelo, especialistas, reservas=reservas)),
-        destinations=destinos,
+        destinations=("despachar", *RESPOSTAS_FIXAS),
         retry_policy=RETENTATIVA,
     )
+    grafo.add_node("despachar", despachar, destinations=(*nomes, "juntar"))
     for e in especialistas:
         grafo.add_node(
-            e.nome, no_especialista(criar_agente(modelo, e, comuns, store, reservas), banco), retry_policy=RETENTATIVA
+            e.nome,
+            # com transporte, o especialista roda num worker atrás da fila do assunto (docs/filas.md)
+            no_especialista_remoto(e.nome, transporte)
+            if transporte
+            else no_especialista(e.nome, criar_agente(modelo, e, comuns, store, reservas), banco),
+            retry_policy=RETENTATIVA,
         )
     for nome, texto in RESPOSTAS_FIXAS.items():
         grafo.add_node(nome, no_resposta_fixa(texto, banco))
+    # a redação usa a mesma fila de modelos; se todos falharem, seguem as respostas de cada assunto coladas
+    grafo.add_node("juntar", no_juntar(modelo.with_fallbacks(reservas) if reservas else modelo))
     grafo.add_node("revisao", revisao)
 
     grafo.add_edge(START, "triagem")
-    nomes = [e.nome for e in especialistas]
-    for nome in nomes:
-        grafo.add_conditional_edges(nome, proximo_assunto, [*nomes, "revisao"])
+    for e in especialistas:  # cada onda volta ao despacho, que manda a próxima ou segue para o `juntar`
+        grafo.add_edge(e.nome, "despachar")
+    grafo.add_edge("juntar", "revisao")
     for nome in RESPOSTAS_FIXAS:
         grafo.add_edge(nome, "revisao")
     grafo.add_edge("revisao", END)

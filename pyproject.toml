@@ -21,11 +21,13 @@ dependencies = [
     "psycopg[binary,pool]>=3.3.9",
     "pydantic-settings>=2.16.4",
     "python-dotenv>=1.2.4",
+    "redis>=8.2.0",
     "uvicorn[standard]>=0.56.0",
 ]
 
 [project.scripts]
 copiloto = "copiloto:main"
+copiloto-worker = "copiloto.fila.worker:main"
 
 [build-system]
 requires = ["uv_build>=0.13.4,<0.14.0"]
@@ -34,7 +36,9 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "botocore[crt]>=1.44.20",
+    "fakeredis>=2.41.0",
     "httpx>=0.29.0",
+    "moto[sns,sqs]>=5.2.7",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "ruff>=0.17.6",

@@ -1,4 +1,5 @@
-"""Triagem: decide quem cuida da mensagem. Com mais de um assunto, devolve um especialista por assunto.
+"""Triagem: decide quem cuida da mensagem. Com mais de um assunto, devolve um especialista por assunto e diz qual
+assunto espera o resultado de outro ("cancela o Pix agendado e me diz como fica meu saldo": conta espera pix).
 
 Roteador misto: regras fixas resolvem o óbvio sem gastar chamada de modelo (e sem risco de o modelo
 errar um caso de golpe); o modelo, com saída estruturada, fica com o resto.
@@ -6,7 +7,7 @@ errar um caso de golpe); o modelo, com saída estruturada, fica com o resto.
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from langchain_core.language_models import BaseChatModel
@@ -67,6 +68,45 @@ class Decisao:
     destinos: tuple[str, ...]  # especialistas na ordem em que vão responder; resposta fixa vem sozinha
     por: Literal["regra", "modelo"]
     motivo: str
+    # assunto → os assuntos cujo resultado ele usa na resposta; quem não está aqui roda na primeira onda
+    espera: dict[str, list[str]] = field(default_factory=dict)
+
+
+def _depende(assunto: str, de: str, espera: dict[str, list[str]]) -> bool:
+    """`assunto` espera `de`, direta ou indiretamente."""
+    vistos, pilha = set(), [assunto]
+    while pilha:
+        for outro in espera.get(pilha.pop(), []):
+            if outro == de:
+                return True
+            if outro not in vistos:
+                vistos.add(outro)
+                pilha.append(outro)
+    return False
+
+
+def sanear_dependencias(
+    destinos: Sequence[str], pares: Sequence[tuple[str, str]]
+) -> tuple[tuple[str, ...], dict[str, list[str]]]:
+    """A saída do modelo é fronteira de confiança: só vale a dependência entre dois assuntos diferentes da mensagem.
+    Num ciclo não dá para saber quem vem antes, então nenhuma dependência do ciclo fica e eles rodam juntos.
+    Devolve os destinos reordenados para cada um vir depois dos que ele espera, que é a ordem da resposta juntada."""
+    espera: dict[str, list[str]] = {}
+    for assunto, de in pares:
+        if assunto in destinos and de in destinos and assunto != de and de not in espera.get(assunto, []):
+            espera.setdefault(assunto, []).append(de)
+    espera = {a: validas for a, des in espera.items() if (validas := [d for d in des if not _depende(d, a, espera)])}
+    ordem: list[str] = []
+
+    def ordenar(assunto: str) -> None:
+        for de in espera.get(assunto, []):
+            ordenar(de)
+        if assunto not in ordem:
+            ordem.append(assunto)
+
+    for assunto in destinos:
+        ordenar(assunto)
+    return tuple(ordem), espera
 
 
 class Triagem:
@@ -84,14 +124,29 @@ class Triagem:
         )
         opcoes[BOAS_VINDAS] = "Só cumprimento ou pedido de ajuda, sem dizer o assunto."
         opcoes[FORA_DO_ESCOPO] = "Assunto que não é deste banco ou que nenhum especialista atende."
+        Categoria = Literal[tuple(opcoes)]
+        # um par por dependência, em vez de um dict com o assunto na chave: esquema fixo, que o Nova e o Gemini seguem
+        Dependencia = create_model(
+            "Dependencia",
+            assunto=(Categoria, Field(description="O assunto que precisa do resultado do outro.")),
+            espera=(Categoria, Field(description="O assunto que precisa ser resolvido antes.")),
+        )
         Saida = create_model(
             "SaidaDaTriagem",
             categorias=(
-                list[Literal[tuple(opcoes)]],
+                list[Categoria],
                 Field(
                     min_length=1,
                     description="Quem deve cuidar da última mensagem do cliente: uma categoria por assunto, na ordem "
                     "em que aparecem. Mais de uma só quando o cliente pede coisas de assuntos diferentes.",
+                ),
+            ),
+            dependencias=(
+                list[Dependencia],
+                Field(
+                    default_factory=list,
+                    description="Só quando a resposta de um assunto precisa do resultado de outro da mesma mensagem. "
+                    "Quase sempre vazia.",
                 ),
             ),
             motivo=(str, Field(description="Uma frase curta com o porquê.")),
@@ -107,7 +162,11 @@ class Triagem:
             "cartão ou conta citados só como meio de "
             "pagamento, causa ou parte do relato não são assunto à parte: 'paguei a fatura com Pix' é só cartões, e "
             "'SMS pedindo um Pix para desbloquear o cartão' é só segurança. Use mais de uma categoria apenas quando "
-            "houver dois pedidos, como 'meu limite do Pix e quais são meus cartões'."
+            "houver dois pedidos, como 'meu limite do Pix e quais são meus cartões'.\n\n"
+            "Com mais de uma categoria, diga em dependencias quando um assunto só pode ser respondido depois do "
+            "resultado de outro: em 'cancela o Pix agendado e me diz como fica meu saldo', conta espera pix, porque "
+            "o saldo muda com o cancelamento. Assuntos que se resolvem cada um por si não têm dependência: 'meu "
+            "limite do Pix e quais são meus cartões' fica com dependencias vazia."
         )
 
     def por_regra(self, texto: str) -> Decisao | None:
@@ -120,4 +179,7 @@ class Triagem:
         saida = await self._classificador.ainvoke([self._prompt, *mensagens[-6:]])
         # um especialista por assunto, sem repetir; resposta fixa só quando nenhum especialista se aplica
         especialistas = tuple(dict.fromkeys(c for c in saida.categorias if c in self._especialistas))
-        return Decisao(especialistas or (saida.categorias[0],), "modelo", saida.motivo)
+        if not especialistas:
+            return Decisao((saida.categorias[0],), "modelo", saida.motivo)
+        destinos, espera = sanear_dependencias(especialistas, [(d.assunto, d.espera) for d in saida.dependencias])
+        return Decisao(destinos, "modelo", saida.motivo, espera)

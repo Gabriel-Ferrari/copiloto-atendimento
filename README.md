@@ -12,9 +12,14 @@ eles ficam na memória da API até ela reiniciar.
 
 - **Triagem mista:** regras fixas resolvem o óbvio sem gastar chamada (golpe, cartão roubado, Pix). O modelo,
   com saída estruturada, classifica o resto e aponta todos os assuntos da mensagem.
-- **Um assunto de cada vez:** com mais de um assunto ("limite do Pix e meus cartões"), os especialistas respondem
-  em fila. Cada um escreve só a sua parte, que entra depois da anterior, e os alertas consideram tudo o que foi
-  consultado.
+- **Assuntos em paralelo, resposta numa voz só:** com mais de um assunto ("limite do Pix e meus cartões"), os
+  especialistas trabalham ao mesmo tempo, cada um só no seu. Quando um precisa do resultado de outro ("cancela o Pix
+  agendado e me diz como fica meu saldo"), a triagem diz que conta espera Pix, e os assuntos rodam em ondas: o Pix
+  primeiro, e a conta depois, já sabendo o que foi feito. Uma aprovação pendente na primeira onda segura a segunda.
+  O `juntar` roda uma vez, depois da última onda, e redige uma mensagem só, com uma saudação e sem citar
+  especialistas, sem consultar nada; os alertas conferem o texto final contra tudo o que foi consultado. Se a
+  redação falhar, seguem as respostas de cada assunto. Se dois pedem aprovação ao mesmo tempo, as ações chegam
+  juntas ao atendente, e cada decisão volta para o especialista certo.
 - **Especialistas:** um agente por assunto (cartões, Pix, conta), cada um com as próprias ferramentas. Para criar um
   novo, basta um item em `especialistas_do_banco`: a triagem e o grafo se ajustam sozinhos.
 - **Humano no controle, em dois pontos:**
@@ -53,27 +58,29 @@ eles ficam na memória da API até ela reiniciar.
 ```mermaid
 flowchart LR
     A([Mensagem do cliente]) --> M[Mascarar CPF/cartão]
-    M --> T{Triagem<br/>regras + modelo<br/>um ou mais assuntos}
-    T --> C[Cartões]
-    T --> P[Pix]
-    T --> K[Conta]
+    M --> T{Triagem<br/>regras + modelo<br/>assuntos e quem espera quem}
+    T --> D{Despacho em ondas<br/>quem não espera ninguém<br/>roda em paralelo}
+    D --> C[Cartões]
+    D --> P[Pix]
+    D --> K[Conta]
     T --> S[Segurança<br/>resposta fixa]
     T --> F[Fora do escopo<br/>resposta fixa]
     T --> B[Boas-vindas<br/>resposta fixa]
     C & P & K -. ação sensível .-> H[[Atendente aprova a ação]]
-    C & P & K --> N{Falta algum<br/>assunto?}
-    N -. sim, o próximo .-> C & P & K
-    N -- não --> R
+    C & P & K -- fim da onda --> D
+    D -- sem próxima onda --> J[Redigir uma resposta só<br/>na ordem da triagem]
+    J --> R
     S & F & B --> R[[Atendente revisa a resposta]]
     R --> E([Resposta ao cliente])
 ```
 
 Os nós do grafo, o laço dentro de cada especialista e uma conversa inteira estão em [docs/grafo.md](docs/grafo.md).
+Os especialistas em workers atrás de filas (SNS, SQS e Redis) estão em [docs/filas.md](docs/filas.md).
 
 | Camada | Pasta | Papel |
 |---|---|---|
 | Domínio | `dominio.py` | Modelos, `Contexto` da sessão e o contrato `Banco` (Protocol) |
-| Dados | `dados/` | `BancoEmMemoria` (JSON fictício) e a base de conhecimento em Markdown |
+| Dados | `dados/` | Banco fictício (JSON; no Postgres, `BancoPostgres`, dividido entre API e workers) e a base de conhecimento em Markdown |
 | Memória | `memoria/` | Checkpointer/store (memória ou Postgres), fatos do cliente, registro de ações, conhecimento |
 | Ferramentas | `ferramentas/` | Uma fábrica por domínio; dependem só de `Banco` e `RegistroDeAcoes` |
 | Agentes | `agentes/` | Prompts, especialistas (`create_agent` + middlewares) e a triagem |
@@ -108,6 +115,9 @@ Ou tudo de uma vez: `make` sobe o Postgres, a API e o front num terminal só (Ct
 outros atalhos: `check` (o que o CI roda), `juiz`, `segredo`, `deploy`, `deploy-google` e `destroy`.
 
 Para usar o Postgres, descomente `DATABASE_URL` no `.env`. Sem ela, a memória some ao reiniciar.
+
+Especialistas em workers, como na AWS: `make filas` sobe o emulador do SNS e do SQS (moto) e o Redis, `make worker`
+roda os especialistas, e a API sobe com `ESPECIALISTAS_REMOTOS=true make api`. Detalhes em [docs/filas.md](docs/filas.md).
 
 O modelo principal é o Amazon Nova 2 Lite pelo Bedrock, com as credenciais do `aws login`. Sem AWS, ele falha e o
 Gemini responde; para pular o Bedrock, use `MODELO` no `.env`. Com `ANTHROPIC_API_KEY`, o Claude direto entra no fim
@@ -216,7 +226,10 @@ Fácil:
       `guardrails.citacoes_sem_base`.
 - [x] Decidir cada ação separadamente no painel (aprovar uma, recusar outra).
 - [ ] Testes do front (Vitest) para `sse.ts` e `AtendimentoService`.
-- [ ] Mais casos no eval da triagem, incluindo mensagens ambíguas e conversas de vários turnos.
+- [ ] Mais casos no eval da triagem, incluindo mensagens ambíguas e conversas de vários turnos. Exemplo: "perdi meu
+      cartão e quero saber meu saldo" cai só em cartões pela regra fixa.
+- [ ] Critérios do juiz para o tom: uma voz só (sem citar especialistas nem a divisão interna), texto sem markdown
+      (o Nova às vezes usa negrito e listas) e nenhum pedido de dado que o banco não pede.
 
 Médio:
 - [x] Streaming de tokens da sugestão (`stream_mode="messages"`), para o texto aparecer enquanto o modelo escreve.
@@ -228,7 +241,9 @@ Médio:
 - [x] Memória: consolidar fatos repetidos ou contraditórios e permitir que o atendente apague um fato (LGPD).
 
 Avançado:
-- [ ] Especialista remoto por fila (SQS com LocalStack) e resposta por Redis pub/sub com correlation id.
+- [x] Especialista remoto por fila (SNS e SQS, emulados com o moto) e resposta por Redis pub/sub com correlation id.
+- [ ] Passos ao vivo dos especialistas remotos (ferramenta e resultado) no painel, via `get_stream_writer`.
+- [ ] Consumo dos workers no total do atendimento.
 - [ ] Deploy na AWS: modelo no Bedrock, API no ECS Fargate, RDS Postgres com pgvector, infraestrutura em CDK.
 - [ ] Ferramentas do banco como servidor MCP (`langchain-mcp-adapters`).
 - [ ] Depurar o grafo no LangGraph Studio (`langgraph.json` + `langgraph dev`).

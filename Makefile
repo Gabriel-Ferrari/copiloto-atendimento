@@ -1,5 +1,5 @@
 # Atalhos. `make` sozinho sobe tudo local; `make help` lista o resto.
-.PHONY: dev api front banco parar sessao-aws juiz check lint synth test segredo deploy deploy-google destroy help
+.PHONY: dev api front banco filas worker parar sessao-aws juiz check lint synth test segredo deploy deploy-google destroy help
 
 dev: banco sessao-aws web/node_modules ## sobe banco, API (8000) e front (4200) num terminal só; Ctrl+C para
 	$(MAKE) -j2 api front
@@ -13,8 +13,15 @@ front: web/node_modules ## só o front em http://localhost:4200
 banco: ## Postgres com pgvector no Docker (porta 5433)
 	docker compose up -d --wait
 
-parar: ## para o Postgres (API e front param com Ctrl+C)
-	docker compose stop
+# O moto e o Redis ficam no perfil `filas` do docker compose: o `make banco` (e o `make dev`) não sobe os dois.
+filas: ## emulador do SNS e do SQS (moto, porta 5000) e Redis (6379), para os especialistas em workers
+	docker compose --profile filas up -d --wait moto redis
+
+worker: filas sessao-aws ## worker dos especialistas (ASSUNTOS=pix,cartoes para só alguns); a API usa com ESPECIALISTAS_REMOTOS=true
+	uv run copiloto-worker $(if $(ASSUNTOS),--assuntos $(ASSUNTOS))
+
+parar: ## para o Postgres, o moto e o Redis (API, front e worker param com Ctrl+C)
+	docker compose --profile filas stop
 
 # A sessão do `aws login` expira: só abre o navegador quando ela venceu.
 sessao-aws:

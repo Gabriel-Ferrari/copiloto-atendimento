@@ -1,5 +1,6 @@
 """O fluxo inteiro do grafo: triagem, especialista, aprovação de ação sensível, revisão e memória."""
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
@@ -13,6 +14,18 @@ from .conftest import ModeloForaDoAr, chamada, modelo
 
 def config(thread: str) -> dict:
     return {"configurable": {"thread_id": thread}}
+
+
+async def nos_que_rodaram(grafo, entrada, thread: str, ana) -> list[str]:
+    """Os nós na ordem em que terminaram. Entre dois `despachar` está uma onda: os especialistas que rodaram juntos."""
+    return [no async for passo in grafo.astream(entrada, config(thread), context=ana) for no in passo]
+
+
+def decidir(destinos: tuple[str, ...], espera: dict[str, list[str]] | None = None):
+    async def decidir_(self, mensagens):
+        return Decisao(destinos, "modelo", "Teste.", espera or {})
+
+    return decidir_
 
 
 async def test_pix_com_golpe_pede_aprovacao_e_registra_a_devolucao(montar, store, ana):
@@ -117,37 +130,108 @@ async def test_fato_guardado_volta_no_proximo_atendimento(montar, store, ana):
     assert fatos == ["Prefere contato por e-mail."]
 
 
-async def test_mais_de_um_assunto_passa_por_um_especialista_de_cada_vez(montar, store, ana, monkeypatch):
-    async def pix_e_cartoes(self, mensagens):
-        return Decisao(("pix", "cartoes"), "modelo", "Limite do Pix e cartões.")
-
-    monkeypatch.setattr(Triagem, "decidir", pix_e_cartoes)
+async def test_mais_de_um_assunto_roda_os_especialistas_em_paralelo(montar, store, ana, monkeypatch):
+    monkeypatch.setattr(Triagem, "decidir", decidir(("pix", "cartoes")))
+    redigida = "Ana, seu limite de Pix de dia é R$ 5.000,00, e seus cartões têm final 4821 e 1937."
     grafo = montar(
-        [
-            chamada("consultar_limites_pix"),
-            AIMessage("Ana, seu limite de Pix de dia é R$ 5.000,00."),
-            chamada("listar_cartoes"),
-            AIMessage("Seus cartões têm final 4821 e 1937."),
-        ]
+        [AIMessage(redigida)],  # a redação, depois dos dois
+        pix=[chamada("consultar_limites_pix"), AIMessage("Ana, seu limite de Pix de dia é R$ 5.000,00.")],
+        cartoes=[chamada("listar_cartoes"), AIMessage("Seus cartões têm final 4821 e 1937.")],
     )
     entrada = {"messages": [HumanMessage("qual meu limite do pix e quais são os meus cartões?")]}
-    await grafo.ainvoke(entrada, config("t9"), context=ana)
+    nos = await nos_que_rodaram(grafo, entrada, "t9", ana)
+
+    # uma onda só: os dois entre o mesmo par de `despachar`, e o `juntar` uma vez
+    assert (nos[:2], set(nos[2:4]), nos[4:]) == (
+        ["triagem", "despachar"],
+        {"pix", "cartoes"},
+        ["despachar", "juntar", "__interrupt__"],
+    )
 
     estado = await grafo.aget_state(config("t9"))
     (pausa,) = estado.interrupts
-    # cada especialista escreve só a sua parte, juntada depois da anterior
-    assert (
-        pausa.value["sugestao"] == "Ana, seu limite de Pix de dia é R$ 5.000,00.\n\nSeus cartões têm final 4821 e 1937."
-    )
+    # cada especialista responde só o seu assunto; a redação junta numa mensagem só, numa voz só
+    assert pausa.value["sugestao"] == redigida
     assert pausa.value["destinos"] == ["pix", "cartoes"]
     assert [c["ferramenta"] for c in estado.values["consultas"]] == ["consultar_limites_pix", "listar_cartoes"]
-    # o valor veio da consulta do especialista anterior: não vira alerta no rascunho final
+    # o valor veio da consulta de um dos especialistas: não vira alerta no rascunho juntado
     assert pausa.value["alertas"] == []
 
     await grafo.ainvoke(Command(resume={"acao": "aprovar"}), config("t9"), context=ana)
     (feedback,) = await store.asearch(("atendentes", "atendente-teste", "feedback"))
     # a revisão guarda o que foi consultado: é a base para avaliar a fundamentação depois
     assert [c["ferramenta"] for c in feedback.value["consultas"]] == ["consultar_limites_pix", "listar_cartoes"]
+
+
+@pytest.mark.parametrize(
+    ("redacao", "sugestao", "alertas"),
+    [
+        # a redação falhou (os modelos todos fora): seguem as respostas de cada assunto, na ordem da triagem
+        ([], "Ana, seu limite de Pix de dia é R$ 5.000,00.\n\nSeus cartões têm final 4821 e 1937.", []),
+        # a redação inventou um valor: a checagem olha o texto final, não as partes
+        (
+            [AIMessage("Ana, seu limite de Pix de dia é R$ 9.000,00, e seus cartões têm final 4821 e 1937.")],
+            "Ana, seu limite de Pix de dia é R$ 9.000,00, e seus cartões têm final 4821 e 1937.",
+            ["Prazo ou valor que não veio das consultas: R$ 9.000,00"],
+        ),
+    ],
+)
+async def test_redacao_que_falha_ou_inventa(montar, ana, monkeypatch, redacao, sugestao, alertas):
+    monkeypatch.setattr(Triagem, "decidir", decidir(("pix", "cartoes")))
+    grafo = montar(
+        redacao,
+        pix=[chamada("consultar_limites_pix"), AIMessage("Ana, seu limite de Pix de dia é R$ 5.000,00.")],
+        cartoes=[chamada("listar_cartoes"), AIMessage("Seus cartões têm final 4821 e 1937.")],
+    )
+    entrada = {"messages": [HumanMessage("qual meu limite do pix e quais são os meus cartões?")]}
+    await grafo.ainvoke(entrada, config("t10"), context=ana)
+
+    (pausa,) = (await grafo.aget_state(config("t10"))).interrupts
+    assert pausa.value["sugestao"] == sugestao
+    assert pausa.value["alertas"] == alertas
+
+
+async def test_assunto_que_espera_outro_roda_depois_com_o_resultado_dele(store, banco, ana, monkeypatch):
+    monkeypatch.setattr(Triagem, "decidir", decidir(("pix", "conta"), {"conta": ["pix"]}))
+    m = modelo(
+        [AIMessage("Ana, o Pix de R$ 1.500,00 foi o último. Seu saldo é R$ 3.240,55.")],  # a redação
+        pix=[chamada("ultimos_pix"), AIMessage("Ana, o último Pix foi de R$ 1.500,00.")],
+        conta=[chamada("consultar_saldo"), AIMessage("Seu saldo é R$ 3.240,55.")],
+    )
+    grafo = montar_grafo(modelo=m, banco=banco, store=store, checkpointer=InMemorySaver())
+    entrada = {"messages": [HumanMessage("qual foi meu último pix e como fica meu saldo depois dele?")]}
+    nos = await nos_que_rodaram(grafo, entrada, "t11", ana)
+
+    # duas ondas, e o `juntar` uma vez só, depois da última
+    assert nos == ["triagem", "despachar", "pix", "despachar", "conta", "despachar", "juntar", "__interrupt__"]
+    assert "- pix: Ana, o último Pix foi de R$ 1.500,00." in m.sistemas["conta"][0]
+    assert "já foi respondido" not in m.sistemas["pix"][0]
+    (pausa,) = (await grafo.aget_state(config("t11"))).interrupts
+    assert pausa.value["destinos"] == ["pix", "conta"]
+
+
+async def test_aprovacao_na_primeira_onda_segura_a_segunda(store, banco, ana, monkeypatch):
+    monkeypatch.setattr(Triagem, "decidir", decidir(("pix", "conta"), {"conta": ["pix"]}))
+    m = modelo(
+        [AIMessage("Ana, abri o pedido de devolução do Pix de R$ 1.500,00. Seu saldo é R$ 3.240,55.")],
+        pix=[
+            chamada("solicitar_devolucao_med", transacao_id="p-2001", motivo="golpe"),
+            AIMessage("Ana, abri o pedido de devolução do Pix de R$ 1.500,00."),
+        ],
+        conta=[chamada("consultar_saldo"), AIMessage("Seu saldo é R$ 3.240,55.")],
+    )
+    grafo = montar_grafo(modelo=m, banco=banco, store=store, checkpointer=InMemorySaver())
+    entrada = {"messages": [HumanMessage("pede a devolução do pix de 1500 e me diz como fica meu saldo")]}
+    await grafo.ainvoke(entrada, config("t12"), context=ana)
+
+    (pausa,) = (await grafo.aget_state(config("t12"))).interrupts
+    assert pausa.value["action_requests"][0]["name"] == "solicitar_devolucao_med"
+    assert "conta" not in m.sistemas  # a segunda onda espera a aprovação
+
+    await grafo.ainvoke(Command(resume={"decisions": [{"type": "approve"}]}), config("t12"), context=ana)
+    (pausa,) = (await grafo.aget_state(config("t12"))).interrupts
+    assert pausa.value["tipo"] == "revisao"
+    assert "abri o pedido de devolução" in m.sistemas["conta"][0]
 
 
 async def test_acao_corrigida_roda_com_os_dados_do_atendente(montar, store, banco, ana):

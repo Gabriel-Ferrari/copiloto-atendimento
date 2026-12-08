@@ -2,16 +2,17 @@
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 
 import pytest
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.messages.tool import tool_call_chunk as create_tool_call_chunk
-from langchain_core.outputs import ChatGenerationChunk
+from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
+from pydantic import Field
 
 from copiloto.dados.banco_em_memoria import BancoEmMemoria
 from copiloto.dominio import Contexto
@@ -68,7 +69,27 @@ class ModeloForaDoAr(ModeloFalso):
         raise RuntimeError("429 RESOURCE_EXHAUSTED")
 
 
-def modelo(respostas: Iterable[AIMessage] = ()) -> ModeloFalso:
+class ModeloPorAssunto(ModeloFalso):
+    """Com mais de um assunto, os especialistas rodam em paralelo e a ordem das chamadas varia: cada um tem o próprio
+    roteiro, achado pelo assunto que o prompt dá a ele. As outras chamadas (triagem, memória) seguem `messages`.
+    `sistemas` guarda o prompt de sistema que cada assunto recebeu, para conferir o que veio da onda anterior."""
+
+    roteiros: dict[str, Iterator[AIMessage]]
+    sistemas: dict[str, list[str]] = Field(default_factory=dict)
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        sistema = " ".join(m.text for m in messages if m.type == "system")
+        for assunto, roteiro in self.roteiros.items():
+            if f"Você cuida só de {assunto}" in sistema:
+                self.sistemas.setdefault(assunto, []).append(sistema)
+                return ChatResult(generations=[ChatGeneration(message=next(roteiro))])
+        return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+
+def modelo(respostas: Iterable[AIMessage] = (), **por_assunto: Iterable[AIMessage]) -> ModeloFalso:
+    if por_assunto:
+        roteiros = {a: iter(r) for a, r in por_assunto.items()}
+        return ModeloPorAssunto(messages=iter(respostas), roteiros=roteiros)
     return ModeloFalso(messages=iter(respostas))
 
 
@@ -93,7 +114,9 @@ def ana() -> Contexto:
 
 @pytest.fixture
 def montar(store, banco):
-    def _montar(respostas: Iterable[AIMessage] = ()):
-        return montar_grafo(modelo=modelo(respostas), banco=banco, store=store, checkpointer=InMemorySaver())
+    def _montar(respostas: Iterable[AIMessage] = (), **por_assunto: Iterable[AIMessage]):
+        return montar_grafo(
+            modelo=modelo(respostas, **por_assunto), banco=banco, store=store, checkpointer=InMemorySaver()
+        )
 
     return _montar

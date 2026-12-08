@@ -10,11 +10,13 @@ from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 
+from copiloto.agentes.triagem import Decisao, Triagem
 from copiloto.api.app import criar_app
 from copiloto.api.login import Atendente, LoginGoogle, TokenInvalido
 from copiloto.api.teto import SEM_TETO, TetoDiario
 from copiloto.dependencias import Dependencias
 from copiloto.grafo.montagem import montar_grafo
+from copiloto.memoria.registro import RegistroDeAcoes
 
 from .conftest import chamada, modelo
 
@@ -22,10 +24,11 @@ from .conftest import chamada, modelo
 @pytest.fixture
 def abrir_http(store, banco):
     @contextmanager
-    def abrir(respostas=(), login=None, teto=SEM_TETO):
+    def abrir(respostas=(), login=None, teto=SEM_TETO, **por_assunto):
         @asynccontextmanager
         async def falsas():
-            grafo = montar_grafo(modelo=modelo(respostas), banco=banco, store=store, checkpointer=InMemorySaver())
+            falso = modelo(respostas, **por_assunto)
+            grafo = montar_grafo(modelo=falso, banco=banco, store=store, checkpointer=InMemorySaver())
             yield Dependencias(grafo=grafo, banco=banco, store=store, login=login, teto=teto)
 
         with TestClient(criar_app(falsas)) as http:
@@ -61,6 +64,7 @@ def test_atendimento_com_golpe_ate_a_resposta_aprovada(cliente_http):
     assert recebidos[1][1] == {
         "etapa": "triagem",
         "destinos": ["seguranca"],
+        "espera": {},
         "por": "regra",
         "motivo": "Relato de golpe sem produto: segurança primeiro.",
     }
@@ -160,10 +164,65 @@ def test_corrigir_os_dados_da_acao(abrir_http, banco):
         recebidos = eventos(http.post(f"{base}/acoes", json={"decisoes": [corrigida]}))
         assert recebidos[0] == (
             "passo",
-            {"etapa": "editada", "nome": "bloquear_cartao", "args": {"final_cartao": "1937", "motivo": "perdi"}},
+            {
+                "etapa": "editada",
+                "especialista": "cartoes",
+                "nome": "bloquear_cartao",
+                "args": {"final_cartao": "1937", "motivo": "perdi"},
+            },
         )
         assert recebidos[-2][1]["tipo"] == "revisao"
         assert banco.buscar_cliente("c-001").cartao("1937").status == "bloqueado"
+
+
+def test_acoes_de_dois_especialistas_chegam_juntas_e_cada_uma_volta_para_o_seu(abrir_http, banco, store, monkeypatch):
+    async def pix_e_cartoes(self, mensagens):
+        return Decisao(("pix", "cartoes"), "modelo", "Golpe no Pix e cartão perdido.")
+
+    monkeypatch.setattr(Triagem, "decidir", pix_e_cartoes)
+    roteiros = {
+        "pix": [
+            chamada("solicitar_devolucao_med", transacao_id="p-2001", motivo="golpe"),
+            AIMessage("Ana, pedi a devolução do Pix."),
+        ],
+        "cartoes": [
+            chamada("bloquear_cartao", final_cartao="1937", motivo="perdi"),
+            AIMessage("Não bloqueei o cartão 1937."),
+        ],
+    }
+    redigida = "Ana, pedi a devolução do Pix. O cartão 1937 continua ativo."
+    with abrir_http([AIMessage(redigida)], **roteiros) as http:
+        base = f"/api/atendimentos/{http.post('/api/atendimentos', json={'cliente_id': 'c-001'}).json()['id']}"
+        recebidos = eventos(http.post(f"{base}/mensagens", json={"texto": "Caí num golpe no Pix e perdi meu cartão"}))
+
+        # os dois pausaram ao mesmo tempo: uma lista só, na ordem da triagem
+        acoes = dict(recebidos)["pendente"]["acoes"]
+        assert [(a["especialista"], a["nome"]) for a in acoes] == [
+            ("pix", "solicitar_devolucao_med"),
+            ("cartoes", "bloquear_cartao"),
+        ]
+
+        decisoes = [{"type": "approve"}, {"type": "reject", "message": "O cliente achou o cartão."}]
+        revisao = dict(eventos(http.post(f"{base}/acoes", json={"decisoes": decisoes})))["pendente"]
+        assert revisao["sugestao"] == redigida
+
+    assert RegistroDeAcoes(store).buscar("c-001", "med", "p-2001")  # aprovada: rodou
+    assert banco.buscar_cliente("c-001").cartao("1937").status != "bloqueado"  # recusada: não rodou
+
+
+def test_passo_da_triagem_diz_quem_espera_quem(abrir_http, monkeypatch):
+    async def pix_e_conta(self, mensagens):
+        return Decisao(("pix", "conta"), "modelo", "O saldo depende do Pix.", {"conta": ["pix"]})
+
+    monkeypatch.setattr(Triagem, "decidir", pix_e_conta)
+    roteiros = {"pix": [AIMessage("O último Pix foi de R$ 1.500,00.")], "conta": [AIMessage("O saldo é R$ 3.240,55.")]}
+    with abrir_http([AIMessage("Ana, o último Pix foi de R$ 1.500,00, e o saldo é R$ 3.240,55.")], **roteiros) as http:
+        base = f"/api/atendimentos/{http.post('/api/atendimentos', json={'cliente_id': 'c-001'}).json()['id']}"
+        recebidos = eventos(http.post(f"{base}/mensagens", json={"texto": "qual meu último pix e meu saldo depois?"}))
+
+    passos = [dados for nome, dados in recebidos if nome == "passo"]
+    assert passos[0]["espera"] == {"conta": ["pix"]}
+    assert [p["especialista"] for p in passos if p["etapa"] == "sugestao"] == ["pix", "conta"]  # uma onda por vez
 
 
 def test_apagar_fato(cliente_http, store):

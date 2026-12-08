@@ -19,20 +19,40 @@ flowchart TD
     end
 
     inicio(["Mensagem do cliente<br/>(a API já mascarou CPF e cartão)"]) --> triagem
-    triagem{{"triagem<br/>regras primeiro, o modelo só se nenhuma casar<br/>um ou mais assuntos, vai para o primeiro com Command(goto)"}}
-    triagem -.-> cartoes & pix & conta & seguranca & fora_escopo & boas_vindas
-    cartoes & pix & conta --> proximo{"proximo_assunto<br/>falta algum assunto na fila?"}
-    proximo -. "sim: o próximo, que escreve a parte dele depois" .-> cartoes & pix & conta
-    proximo -- não --> revisao
+    triagem{{"triagem<br/>regras primeiro, o modelo só se nenhuma casar<br/>um ou mais assuntos e quem espera quem"}}
+    triagem -.-> despachar & seguranca & fora_escopo & boas_vindas
+    despachar{{"despachar<br/>manda a próxima onda: Command(goto=[Send(...)])<br/>os assuntos que não esperam mais ninguém, todos ao mesmo tempo"}}
+    despachar -.-> cartoes & pix & conta
+    cartoes & pix & conta --> despachar
+    despachar -.->|sem onda a mandar| juntar["juntar<br/>uma vez só: redige uma resposta só, na ordem da triagem"]
+    juntar --> revisao
     seguranca & fora_escopo & boas_vindas --> revisao
     revisao[["revisao<br/>interrupt(): o atendente aprova, edita ou descarta"]]
     revisao --> fim(["A resposta entra na conversa<br/>e a decisão vira feedback no store"])
 ```
 
-- O estado (`Estado`) é a conversa mais `destinos`, `fila`, `sugestao`, `alertas` e `consultas`.
-- Com mais de um assunto, os especialistas respondem um de cada vez. Cada um recebe o rascunho do anterior e escreve
-  só a continuação, juntada no fim; assim o texto que o front mostrou ao vivo não muda. `consultas` junta o que todos
-  leram, para os alertas não acusarem o valor que veio de outro.
+- O estado (`Estado`) é a conversa mais `destinos`, `espera`, `partes`, `sugestao`, `alertas` e `consultas`.
+- Com mais de um assunto, a triagem diz também quem espera o resultado de quem, em `espera`. Em "cancela o Pix
+  agendado e me diz como fica meu saldo", `{"conta": ["pix"]}`: o saldo muda com o cancelamento. Em "limite do Pix e
+  meus cartões", nada espera. A saída do modelo é saneada: some a dependência de assunto fora da mensagem e a de um
+  assunto com ele mesmo, e num ciclo nenhuma dependência fica. Os destinos são reordenados para quem espera vir depois,
+  que é a ordem da resposta. Decisão por regra fixa não tem dependência.
+- O `despachar` manda as ondas. Ele roda depois da triagem e depois de cada onda, e manda um `Send` para cada assunto
+  que ainda não respondeu e não espera mais ninguém. Todos esses rodam no mesmo passo (superstep), e cada um devolve
+  a sua parte em `partes`, que tem um reducer para juntar escritas paralelas. Quem esperava recebe no `Pedido` o que
+  os anteriores responderam (`anteriores`), e o prompt diz que aquilo já foi feito nesta mensagem.
+- O LangGraph só passa ao passo seguinte quando todos os nós do passo terminam, pausas incluídas. Por isso uma
+  aprovação pendente na primeira onda segura a segunda, que consulta o saldo já com a ação feita. Com dependência, os
+  passos ficam `triagem → despachar → pix → despachar → conta → despachar → juntar`; sem ela,
+  `triagem → despachar → (pix ‖ cartoes) → despachar → juntar`. Nenhum especialista roda duas vezes: o `despachar` só
+  manda quem ainda não tem parte.
+- O `juntar` roda uma vez só, quando não há mais onda. Com mais de uma resposta, uma chamada ao modelo (a redação) escreve uma
+  mensagem só: uma saudação, a ordem da triagem, nenhuma menção a especialistas. Ela não consulta nada; os alertas
+  (fonte, prazo, valor e pedido de senha ou código) olham o texto final contra tudo o que os especialistas
+  consultaram, então o que a redação inventar vira alerta. Se a redação falhar, seguem as respostas coladas.
+- Se dois especialistas da mesma onda pausam ao mesmo tempo para aprovação, o estado tem duas pausas (`interrupts`). A API mostra as
+  ações numa lista só e, na volta, agrupa as decisões pelo id de cada pausa: `Command(resume={id: {"decisions": ...}})`.
+  O especialista que já tinha terminado não roda de novo.
 - O checkpointer salva o estado a cada passo, com `thread_id` igual ao id do atendimento. Por isso a pausa pode durar horas e voltar em outro processo.
 - `triagem` e os especialistas têm `RetryPolicy`: um erro passageiro do Gemini roda o nó de novo.
 

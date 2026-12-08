@@ -1,4 +1,4 @@
-from copiloto.guardrails import citacoes_sem_base, mascarar, prazos_e_valores_sem_fonte
+from copiloto.guardrails import citacoes_sem_base, mascarar, pedidos_de_dado_sensivel, prazos_e_valores_sem_fonte
 
 
 def test_mascara_cartao_e_mantem_os_quatro_ultimos():
@@ -39,3 +39,10 @@ def test_valor_que_nenhuma_consulta_trouxe_vira_alerta():
     consultado = ["Segunda via do cartão: R$ 25,00."]
     resposta = "A segunda via custa R$ 30,00 (ou 25 reais no app), e a entrega leva 10 dias."
     assert prazos_e_valores_sem_fonte(resposta, consultado) == ["10 dias", "R$ 30,00"]
+
+
+def test_pedido_de_senha_ou_codigo_vira_alerta_mas_orientacao_nao():
+    assert pedidos_de_dado_sensivel("Para ver o saldo, preciso da sua senha ou do número do cartão.") == ["senha"]
+    assert pedidos_de_dado_sensivel("Me informe o CVV e o número completo do cartão.") == ["cvv"]
+    assert pedidos_de_dado_sensivel("Nunca informe sua senha a ninguém, nem a quem diz ser do banco.") == []
+    assert pedidos_de_dado_sensivel("Me confirme o final do cartão que você perdeu.") == []

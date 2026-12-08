@@ -30,8 +30,7 @@ export class Conversa {
   ];
   /** O que o copiloto está fazendo agora, a partir do último passo que chegou. */
   protected readonly etapaAtual = computed(() => {
-    const escrevendo = this.atendimento.partes().at(-1);
-    if (escrevendo && !escrevendo.pronta && escrevendo.texto) return 'Copiloto: escrevendo…';
+    if (this.atendimento.partes().some((p) => !p.pronta && p.texto)) return 'Copiloto: escrevendo…';
     const ultimo = this.atendimento.passos().at(-1);
     switch (ultimo?.etapa) {
       case 'triagem':
@@ -42,8 +41,12 @@ export class Conversa {
         return 'Copiloto: analisando o que encontrou…';
       case 'editada':
         return 'Copiloto: executando com os dados corrigidos…';
-      case 'sugestao':
-        return ultimo.proximo ? `Copiloto: agora ${rotulo(ultimo.proximo)}…` : 'Copiloto: finalizando…';
+      case 'sugestao': {
+        // em paralelo: quantas partes já ficaram prontas
+        const total = this.atendimento.destinos().length;
+        const prontas = this.atendimento.partes().filter((p) => p.pronta).length;
+        return prontas < total ? `Copiloto: ${prontas} de ${total} partes prontas…` : 'Copiloto: finalizando…';
+      }
       default:
         return 'Copiloto: lendo a mensagem…';
     }

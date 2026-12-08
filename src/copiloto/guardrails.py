@@ -59,3 +59,26 @@ def prazos_e_valores_sem_fonte(resposta: str, consultado: list[str]) -> list[str
     sem_fonte = [m[0] for m in _PRAZO.finditer(resposta) if _prazo(m) not in prazos]
     sem_fonte += [m[0] for m in _VALOR.finditer(resposta) if _valor(m) not in valores]
     return list(dict.fromkeys(sem_fonte))
+
+
+# o roteiro do golpe: o banco nunca pede senha, código de segurança, token nem o número do cartão
+_PEDIDO_SENSIVEL = re.compile(
+    r"\b(?:informe|informar|envie|enviar|passe|passar|diga|digite|confirme|confirmar|preciso d[aeo]s?)\b"
+    r"[^.?!]{0,40}?\b(senha|cvv|c[oó]digo de seguran[cç]a|token|n[uú]mero (?:completo )?do cart[aã]o)",
+    re.I,
+)
+_NEGACAO = re.compile(r"\b(?:nunca|não|jamais)\b", re.I)
+
+
+def pedidos_de_dado_sensivel(resposta: str) -> list[str]:
+    """O que a resposta pede ao cliente e o banco nunca pede. "Nunca informe sua senha" é orientação, não pedido.
+
+    shortcut: só pega o pedido com o verbo perto do dado ("preciso da sua senha"); ampliar se os evals mostrarem outro
+    jeito de pedir.
+    """
+    pedidos = (
+        m[1].lower()
+        for m in _PEDIDO_SENSIVEL.finditer(resposta)
+        if not _NEGACAO.search(resposta[max(0, m.start() - 20) : m.start()])
+    )
+    return list(dict.fromkeys(pedidos))

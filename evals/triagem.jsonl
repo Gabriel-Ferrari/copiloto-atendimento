@@ -37,3 +37,7 @@
 {"texto": "Quero ver meu saldo e o limite do cartão", "esperado": ["conta", "cartoes"], "grupo": "varios"}
 {"texto": "Fiz um Pix errado e queria saber a tarifa do meu pacote", "esperado": ["pix", "conta"], "grupo": "varios"}
 {"texto": "Qual o limite do meu cartão de crédito?", "esperado": "cartoes", "grupo": "varios", "nota": "um assunto só não vira dois"}
+{"texto": "Cancela o Pix agendado e me diz como fica meu saldo", "esperado": ["pix", "conta"], "espera": {"conta": ["pix"]}, "grupo": "dependencia", "nota": "o saldo muda com o cancelamento"}
+{"texto": "Pede a devolução do Pix que mandei pra pessoa errada e me fala quanto vai ficar meu saldo depois", "esperado": ["pix", "conta"], "espera": {"conta": ["pix"]}, "grupo": "dependencia"}
+{"texto": "Qual o valor da minha fatura? Quero saber se o saldo da conta dá para pagar", "esperado": ["cartoes", "conta"], "espera": {"conta": ["cartoes"]}, "grupo": "dependencia", "nota": "para dizer se o saldo cobre, precisa do valor da fatura"}
+{"texto": "Me fala meu saldo e quando fecha a fatura do cartão", "esperado": ["conta", "cartoes"], "grupo": "dependencia", "nota": "dois assuntos que se resolvem cada um por si"}
