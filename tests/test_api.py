@@ -160,3 +160,14 @@ def test_corrigir_os_dados_da_acao(abrir_http, banco):
         )
         assert recebidos[-2][1]["tipo"] == "revisao"
         assert banco.buscar_cliente("c-001").cartao("1937").status == "bloqueado"
+
+
+def test_apagar_fato(cliente_http, store):
+    store.put(("clientes", "c-001", "memorias"), "k1", {"fato": "Prefere contato por e-mail."}, index=["fato"])
+    fatos = cliente_http.get("/api/clientes/c-001/memoria").json()["fatos"]
+    assert fatos == [{"chave": "k1", "fato": "Prefere contato por e-mail."}]
+
+    assert cliente_http.delete("/api/clientes/c-001/memoria/k1").status_code == 204
+    assert cliente_http.get("/api/clientes/c-001/memoria").json()["fatos"] == []
+    assert cliente_http.delete("/api/clientes/c-001/memoria/k1").status_code == 404
+    assert cliente_http.delete("/api/clientes/c-002/memoria/k1").status_code == 404  # a chave é de outro cliente

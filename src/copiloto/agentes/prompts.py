@@ -22,6 +22,15 @@ Regras:
 - Texto simples, sem markdown: nada de asteriscos, títulos ou listas."""
 
 
+CONSOLIDAR_MEMORIA = """Você cuida da memória de longo prazo de um cliente de banco. Chegou um fato novo; abaixo
+estão os fatos guardados mais próximos dele. Decida:
+- ignorar: o fato novo diz o mesmo que um guardado, com outras palavras.
+- substituir: o fato novo atualiza, corrige ou contradiz um guardado ("mudou para Curitiba" depois de "mora em São
+  Paulo"). Informe a chave desse fato e o texto que vale daqui para frente, numa frase só, mantendo o que continua
+  valendo do antigo.
+- novo: o fato novo é sobre outra coisa e deve ser guardado à parte."""
+
+
 def divisao_de_assuntos(assunto: str, destinos: list[str], rascunho: str | None) -> str:
     """Mensagem com mais de um assunto: cada especialista responde a sua parte, um depois do outro."""
     if len(destinos) == 1:

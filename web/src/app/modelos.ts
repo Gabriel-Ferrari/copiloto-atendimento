@@ -47,7 +47,7 @@ export interface Consumo {
 }
 
 export interface MemoriaDoCliente {
-  fatos: string[];
+  fatos: { chave: string; fato: string }[];
   acoes: Record<string, string>[];
 }
 

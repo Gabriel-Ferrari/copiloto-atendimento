@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { AtendimentoService } from '../atendimento.service';
 import { argumentos, iniciais, Passo, rotulo, rotulos } from '../modelos';
 
@@ -16,6 +16,8 @@ export class Painel {
   protected readonly rotulo = rotulo;
   protected readonly rotulos = rotulos;
   protected readonly iniciais = iniciais;
+  /** Chave do fato que espera a confirmação para ser apagado. */
+  protected readonly apagando = signal<string | null>(null);
 
   /** Os passos com cada resultado junto da chamada que o pediu; a correção do atendente troca os dados dela. */
   protected readonly trilha = computed(() => {
@@ -56,6 +58,11 @@ export class Painel {
   /** Ação sensível parada na aprovação: chamada sem resultado enquanto há ações pendentes. */
   protected aguardando(item: ItemDaTrilha): boolean {
     return item.etapa === 'ferramenta' && item.resultado === undefined && this.atendimento.pendente()?.tipo === 'acoes';
+  }
+
+  protected async apagar(chave: string): Promise<void> {
+    await this.atendimento.apagarFato(chave);
+    this.apagando.set(null);
   }
 
   protected descrever(args: Record<string, unknown>): string {

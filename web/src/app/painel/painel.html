@@ -71,8 +71,26 @@
     <section>
       <h2>O que o copiloto lembra</h2>
       <ul class="fatos">
-        @for (fato of memoria.fatos; track $index) {
-          <li>{{ fato }}</li>
+        @for (fato of memoria.fatos; track fato.chave) {
+          <li>
+            <span>{{ fato.fato }}</span>
+            @if (apagando() === fato.chave) {
+              <span class="confirmar" role="group" aria-label="Confirmar exclusão">
+                <small>Apagar de vez? Não dá para desfazer.</small>
+                <button type="button" (click)="apagando.set(null)">Cancelar</button>
+                <button type="button" class="perigo" (click)="apagar(fato.chave)">Apagar</button>
+              </span>
+            } @else {
+              <button
+                type="button"
+                class="apagar"
+                (click)="apagando.set(fato.chave)"
+                [attr.aria-label]="'Apagar da memória: ' + fato.fato"
+              >
+                Apagar
+              </button>
+            }
+          </li>
         } @empty {
           <li class="vazio">Nada guardado ainda.</li>
         }

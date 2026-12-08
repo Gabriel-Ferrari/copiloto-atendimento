@@ -21,7 +21,10 @@ eles ficam na memória da API até ela reiniciar.
   - toda resposta passa pela revisão do atendente: aprovar, editar ou descartar. O descarte vira dado de avaliação.
 - **Memória curta:** a conversa de cada atendimento, no checkpointer.
 - **Memória longa:**
-  - fatos do cliente, com busca por significado, injetados no prompt;
+  - fatos do cliente, com busca por significado, injetados no prompt. Antes de guardar um fato, o modelo compara com
+    os guardados mais próximos e ignora a repetição ou substitui o que mudou ("prefere WhatsApp" no lugar de "prefere e-mail");
+  - o atendente apaga um fato pelo painel, a pedido do cliente (LGPD). O texto ainda pode estar no histórico da
+    conversa em que foi dito;
   - base de conhecimento (normas e FAQ) com busca por significado e fonte citada;
   - registro de ações, que impede repetir uma ação em outro atendimento.
 - **Guardrails:**
@@ -129,7 +132,7 @@ Médio:
 - [ ] Avaliar a fundamentação das respostas com LLM-as-judge, usando os descartes e as edições como base.
 - [x] Tracing e custo por atendimento (LangSmith ou OpenTelemetry).
 - [ ] Autenticação: `atendente_id` vindo do token, não do corpo da requisição.
-- [ ] Memória: consolidar fatos repetidos ou contraditórios e permitir que o atendente apague um fato (LGPD).
+- [x] Memória: consolidar fatos repetidos ou contraditórios e permitir que o atendente apague um fato (LGPD).
 
 Avançado:
 - [ ] Especialista remoto por fila (SQS com LocalStack) e resposta por Redis pub/sub com correlation id.

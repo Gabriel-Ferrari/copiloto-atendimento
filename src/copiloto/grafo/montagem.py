@@ -31,7 +31,7 @@ from copiloto.grafo.nos import (
     proximo_assunto,
     revisao,
 )
-from copiloto.memoria.cliente import ferramenta_lembrar
+from copiloto.memoria.cliente import consolidador, ferramenta_lembrar
 from copiloto.memoria.conhecimento import ferramenta_conhecimento
 from copiloto.memoria.registro import RegistroDeAcoes
 
@@ -49,7 +49,11 @@ def montar_grafo(
     especialistas: Sequence[Especialista] | None = None,
 ) -> CompiledStateGraph:
     especialistas = especialistas or especialistas_do_banco(banco, RegistroDeAcoes(store))
-    comuns = [ferramenta_conhecimento(store), ferramenta_lembrar(store), *([busca_web] if busca_web else [])]
+    comuns = [
+        ferramenta_conhecimento(store),
+        ferramenta_lembrar(store, consolidador(modelo)),
+        *([busca_web] if busca_web else []),
+    ]
 
     grafo = StateGraph(Estado, context_schema=Contexto)
     destinos = (*(e.nome for e in especialistas), *RESPOSTAS_FIXAS)

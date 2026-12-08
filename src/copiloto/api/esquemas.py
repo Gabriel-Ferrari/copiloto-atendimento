@@ -81,6 +81,11 @@ class DecisoesDeAcoes(BaseModel):
     decisoes: list[DecisaoDeAcao] = Field(min_length=1)
 
 
+class FatoGuardado(BaseModel):
+    chave: str
+    fato: str
+
+
 class MemoriaDoCliente(BaseModel):
-    fatos: list[str]
+    fatos: list[FatoGuardado]
     acoes: list[dict[str, Any]]

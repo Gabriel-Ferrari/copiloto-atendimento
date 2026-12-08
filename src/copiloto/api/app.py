@@ -1,5 +1,6 @@
 """API HTTP do copiloto. As rotas que rodam o grafo respondem em SSE, passo a passo."""
 
+import logging
 from collections.abc import AsyncIterable, AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Annotated, Any
@@ -16,11 +17,12 @@ from copiloto.consumo import consumo_do_atendimento
 from copiloto.dependencias import Dependencias, abrir_dependencias
 from copiloto.dominio import Cliente, ClienteNaoEncontrado, Contexto, SegmentoDesconhecido
 from copiloto.guardrails import mascarar
-from copiloto.memoria.cliente import todas_as_lembrancas
+from copiloto.memoria.cliente import apagar_lembranca, todas_as_lembrancas
 from copiloto.memoria.registro import RegistroDeAcoes
 
 NS_ATENDIMENTOS = ("atendimentos",)
 rotas = APIRouter(prefix="/api")
+log = logging.getLogger(__name__)
 
 
 def _deps(request: Request) -> Dependencias:
@@ -102,6 +104,14 @@ async def memoria_do_cliente(cliente_id: str, deps: Deps) -> e.MemoriaDoCliente:
         fatos=await todas_as_lembrancas(deps.store, cliente_id),
         acoes=await RegistroDeAcoes(deps.store).listar(cliente_id),
     )
+
+
+@rotas.delete("/clientes/{cliente_id}/memoria/{chave}", status_code=status.HTTP_204_NO_CONTENT)
+async def apagar_fato(cliente_id: str, chave: str, deps: Deps) -> None:
+    """Pedido do cliente (LGPD): o fato sai da memória e não volta mais ao prompt."""
+    if not await apagar_lembranca(deps.store, cliente_id, chave):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Fato não encontrado.")
+    log.info("Fato %s do cliente %s apagado da memória.", chave, cliente_id)
 
 
 @rotas.post("/atendimentos", status_code=status.HTTP_201_CREATED)

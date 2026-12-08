@@ -123,6 +123,19 @@ export class AtendimentoService {
     }
   }
 
+  /** Apaga um fato da memória do cliente, a pedido dele. Não dá para desfazer. */
+  async apagarFato(chave: string): Promise<void> {
+    const cliente = this.cliente();
+    if (!cliente) return;
+    this.erro.set(null);
+    try {
+      await firstValueFrom(this.http.delete(`/api/clientes/${cliente.id}/memoria/${encodeURIComponent(chave)}`));
+      await this.atualizarMemoria();
+    } catch {
+      this.erro.set('Não deu para apagar o fato. Tente de novo.');
+    }
+  }
+
   private async atualizarMemoria(): Promise<void> {
     const cliente = this.cliente();
     if (!cliente) return;
