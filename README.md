@@ -104,6 +104,9 @@ Em outro terminal:
 cd web && npm install && npm start   # http://localhost:4200
 ```
 
+Ou tudo de uma vez: `make` sobe o Postgres, a API e o front num terminal só (Ctrl+C para). `make help` lista os
+outros atalhos: `check` (o que o CI roda), `juiz`, `segredo`, `deploy`, `deploy-google` e `destroy`.
+
 Para usar o Postgres, descomente `DATABASE_URL` no `.env`. Sem ela, a memória some ao reiniciar.
 
 O modelo principal é o Amazon Nova 2 Lite pelo Bedrock, com as credenciais do `aws login`. Sem AWS, ele falha e o

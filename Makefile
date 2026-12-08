@@ -1,0 +1,64 @@
+# Atalhos. `make` sozinho sobe tudo local; `make help` lista o resto.
+.PHONY: dev api front banco parar sessao-aws juiz check lint synth test segredo deploy deploy-google destroy help
+
+dev: banco sessao-aws web/node_modules ## sobe banco, API (8000) e front (4200) num terminal só; Ctrl+C para
+	$(MAKE) -j2 api front
+
+api: ## só a API em http://127.0.0.1:8000
+	uv run copiloto
+
+front: web/node_modules ## só o front em http://localhost:4200
+	cd web && npm start
+
+banco: ## Postgres com pgvector no Docker (porta 5433)
+	docker compose up -d --wait
+
+parar: ## para o Postgres (API e front param com Ctrl+C)
+	docker compose stop
+
+# A sessão do `aws login` expira: só abre o navegador quando ela venceu.
+sessao-aws:
+	@aws sts get-caller-identity >/dev/null 2>&1 || aws login
+
+juiz: ## roda o juiz (LLM-as-judge) nas revisões mais recentes guardadas no Postgres
+	uv run python evals/avaliar_respostas.py
+
+check: lint synth test ## o que o CI roda, antes de commitar
+
+lint:
+	uv run ruff check .
+	uv run ruff format --check .
+	cd infra && npx tsc
+
+synth: web/node_modules infra/node_modules
+	cd web && npx ng build
+	cd infra && npx cdk synth --quiet
+
+test:
+	uv run pytest
+
+# Cria o segredo com as chaves do .env, ou atualiza se já existir; o comando não mostra as chaves.
+# Depois de atualizar, a tarefa no ar só lê o valor novo quando reinicia (um deploy novo, por exemplo).
+segredo: sessao-aws ## guarda GOOGLE_API_KEY e TAVILY_API_KEY do .env no Secrets Manager
+	@if aws secretsmanager describe-secret --secret-id copiloto/chaves >/dev/null 2>&1; \
+		then acao="put-secret-value --secret-id"; else acao="create-secret --name"; fi; \
+	uv run python -c "import json; from dotenv import dotenv_values as v; e = v('.env'); \
+		print(json.dumps({'GOOGLE_API_KEY': e.get('GOOGLE_API_KEY') or e['GEMINI_API_KEY'], 'TAVILY_API_KEY': e.get('TAVILY_API_KEY') or ''}))" \
+	| aws secretsmanager $$acao copiloto/chaves --secret-string file:///dev/stdin --query Name --output text
+
+deploy: sessao-aws synth ## publica na AWS só com visitantes (uns 20 min na primeira vez)
+	cd infra && npx cdk deploy
+
+deploy-google: sessao-aws synth ## publica na AWS com o login do Google (GOOGLE_CLIENT_ID do .env)
+	cd infra && npx cdk deploy -c googleClientId=$$(grep ^GOOGLE_CLIENT_ID ../.env | cut -d= -f2)
+
+destroy: sessao-aws ## apaga a stack na AWS (RDS, Fargate e ALB cobram por hora); o segredo fica
+	cd infra && npx cdk destroy
+
+# Instala as dependências do Node só quando o package-lock.json muda.
+web/node_modules infra/node_modules: %/node_modules: %/package-lock.json
+	cd $* && npm ci
+	@touch $@
+
+help:
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/' | expand -t 16
