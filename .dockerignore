@@ -1,0 +1,7 @@
+# só entram pyproject.toml, uv.lock, README.md e src/
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+**/__pycache__

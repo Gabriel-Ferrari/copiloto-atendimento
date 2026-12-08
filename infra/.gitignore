@@ -1,0 +1,4 @@
+node_modules/
+cdk.out/
+# guarda o ID da conta AWS de quem rodou o synth; sem ele, o CDK consulta de novo
+cdk.context.json
