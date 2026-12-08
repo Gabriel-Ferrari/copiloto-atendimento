@@ -250,11 +250,11 @@ escrita condicional nos próximos passos).
 
 ### Filas e workers
 
-**O quê.** Com `ESPECIALISTAS_REMOTOS=true` (ligado na AWS), o nó do especialista não roda o agente. Ele publica o
-pedido no SNS, com o atributo `assunto`. Cada especialista tem uma fila SQS inscrita com filtro nesse atributo e uma
-DLQ (3 recebimentos sem sucesso). O worker (`copiloto-worker`) lê as filas com long polling e roda o mesmo
-`responder()` do modo local. Ele guarda a resposta, publica no Redis, no canal da correlação, e só então apaga a
-mensagem.
+**O quê.** Com `ESPECIALISTAS_REMOTOS=true` (ligado na AWS por padrão), o nó do especialista não roda o agente.
+Ele publica o pedido no SNS, com o atributo `assunto`. Cada especialista tem uma fila SQS inscrita com filtro nesse
+atributo e uma DLQ (3 recebimentos sem sucesso). O worker (`copiloto-worker`) lê as filas com long polling e roda
+o mesmo `responder()` do modo local. Ele guarda a resposta, publica no Redis, no canal da correlação, e só então
+apaga a mensagem.
 
 - **Correlação determinística:** `<thread do atendimento>:<checkpoint_ns da tarefa>:<passo>`. O nó que roda de
   novo repete as mesmas correlações.
@@ -329,7 +329,7 @@ flowchart LR
         subgraph isoladas ["Subnets isoladas, sem rota para a internet"]
             alb[ALB interno]
             rds[("RDS Postgres 17<br/>pgvector")]
-            redis[("ElastiCache Serverless<br/>Valkey 8, TLS")]
+            redis[("ElastiCache, um nó<br/>Valkey 8, TLS")]
         end
         subgraph publicas ["Subnets públicas, IP público só para sair"]
             api["ECS Fargate: API<br/>FastAPI e grafo"]
@@ -360,15 +360,20 @@ Tudo fica em `infra/` (CDK em TypeScript), numa stack só, `Copiloto`:
 - **Computação:** a API e o worker usam a mesma imagem, com comandos diferentes. O worker não tem load balancer e
   escala de 1 a 3 tarefas pela soma das mensagens visíveis nas filas.
 - **Filas:** o tópico, as filas, as DLQs e as inscrições com filtro vêm do CDK. A app só acha as filas pelo nome.
-- **Dados:** RDS Postgres 17 com pgvector (checkpointer, store e o banco fictício) e ElastiCache Serverless com
-  Valkey, só com TLS e com teto de 1 GB e de 1.000 ECPU/s.
+  Elas são opcionais: com `-c filas=false`, a stack sobe sem SNS, SQS, Redis e worker, e os especialistas rodam
+  dentro da API.
+- **Dados:** RDS Postgres 17 com pgvector (checkpointer, store e o banco fictício) e um nó do ElastiCache
+  (`cache.t4g.micro`) com Valkey 8, só com TLS e com criptografia em repouso. Custa uns US$ 9 por mês. O Serverless
+  (uns US$ 6) foi a primeira escolha, mas a criação falhou nesta conta sem motivo registrado.
 - **Segredos:** a senha do banco é gerada pelo RDS no Secrets Manager. As chaves do Gemini e da busca na web ficam
   num segredo criado fora da stack: o valor nunca passa pelo CloudFormation, e o destroy não o apaga.
 - **IAM de menor privilégio:** a role da API só publica no tópico. A do worker só consome as filas dos
   especialistas, sem as DLQs. As duas só chamam o Nova 2 Lite, pelo perfil global do Bedrock.
-- **Observabilidade:** o painel `Copiloto` no CloudWatch mostra pedidos e erros da API, o Bedrock (chamadas,
-  limites, tokens, latência), as tarefas, o banco, as filas, as DLQs, o Redis e os avisos dos logs. O alarme
-  `copiloto-dlq-com-pedido` dispara com uma mensagem em qualquer DLQ.
+- **Observabilidade:** o painel `Copiloto` no CloudWatch mostra pedidos, erros e tempo de resposta (p90) da API,
+  as tarefas saudáveis e com problema, o Bedrock (chamadas, limites, tokens, latência), as tarefas, o banco, o SNS
+  (publicados, entregues e falhas), as filas, as DLQs, o Redis (CPU do Valkey, memória e conexões) e os avisos dos
+  logs. Os gráficos do SNS, das filas e do Redis só existem com filas. O alarme `copiloto-dlq-com-pedido` dispara
+  com uma mensagem em qualquer DLQ.
 
 ## Qualidade
 
@@ -441,7 +446,8 @@ vez por conta e Região (`cd infra && npx cdk bootstrap`).
 4. `make destroy` apaga a stack. O segredo das chaves fica.
 
 O RDS, as duas tarefas do Fargate, o ALB e o ElastiCache cobram por hora, mesmo sem uso. Destrua a stack quando
-não estiver usando.
+não estiver usando. Para gastar menos, `cd infra && npx cdk deploy -c filas=false` sobe sem SNS, SQS, Redis e
+worker, e os especialistas rodam dentro da API.
 
 ## Limitações conhecidas
 
@@ -454,8 +460,8 @@ não estiver usando.
 - **Concorrência:** o teto diário e o registro de ações leem e gravam sem atomicidade.
 - **Guardrails:** são regex. Avisam, não bloqueiam, e só pegam números em algarismo.
 - **Apagar um fato** tira o fato da memória, mas o texto pode seguir no histórico da conversa em que foi dito.
-- **Infra de demonstração:** RDS numa zona só, sem domínio próprio, e uma conexão ao Postgres para o checkpointer e
-  outra para o store, sem pool.
+- **Infra de demonstração:** RDS e Redis numa zona só, sem réplica, sem domínio próprio, e uma conexão ao Postgres
+  para o checkpointer e outra para o store, sem pool.
 - **Embeddings no Gemini:** mesmo com o Bedrock, a busca por significado depende da chave do Gemini.
 
 ## Próximos passos

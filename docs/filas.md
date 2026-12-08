@@ -2,8 +2,8 @@
 
 No modo padrão, cada especialista (cartões, Pix, conta) roda dentro do nó do grafo, no processo da API. No modo
 remoto, o nó só publica o pedido numa fila e espera: quem roda o agente é um worker, que pode escalar sozinho por
-assunto. A configuração liga o modo remoto (`ESPECIALISTAS_REMOTOS=true`); na AWS, a stack já liga. Os testes e o
-`make dev` não mudam.
+assunto. A configuração liga o modo remoto (`ESPECIALISTAS_REMOTOS=true`); na AWS, a stack liga por padrão. Os
+testes e o `make dev` não mudam.
 
 Na máquina, o SNS e o SQS são emulados pelo moto. Na AWS, o mesmo desenho roda com os serviços de verdade (veja o
 fim deste documento).
@@ -170,15 +170,21 @@ parte fica pronta. Para ligar:
 - **IAM:** a task da API recebe `sns:Publish` só nesse tópico. A do worker recebe o consumo das filas (receive,
   delete, `GetQueueUrl`) e o Bedrock. O tópico é a fronteira de confiança: quem publica nele escolhe o `cliente_id`
   do contexto.
-- **Redis:** ElastiCache Serverless com Valkey 8, nas subnets isoladas, com TLS (`rediss://`) e a 6379 aberta só para
-  a API e o worker. É o mais barato para pouco uso (cobra pelo que guarda, mínimo de 100 MB) e aceita PUBLISH e
-  SUBSCRIBE. Ele só aceita cliente de cluster, por isso `REDIS_CLUSTER=true` troca o `Redis` pelo `RedisCluster`.
-  Há teto de 1 GB e de 1.000 ECPU/s para a conta não estourar.
+- **Redis:** um nó do ElastiCache (`copiloto-respostas`), com Valkey 8.0 em `cache.t4g.micro`, nas subnets
+  isoladas, com TLS (`rediss://`), criptografia em repouso e a 6379 aberta só para a API e o worker. Sem modo
+  cluster, o `Redis` comum do redis-py fala com ele, e a stack não passa `REDIS_CLUSTER`. Custa uns US$ 9 por mês.
+- **Por que não o Serverless:** ele foi a primeira escolha (uns US$ 6 por mês, cobra pelo que guarda), mas a criação
+  falhou nesta conta sem motivo registrado: ficou em `create-failed`, sem criar o endpoint. O nó é o caminho mais
+  comum. A opção continua na app: o Serverless só aceita cliente de cluster, e `REDIS_CLUSTER=true` troca o `Redis`
+  pelo `RedisCluster`.
+- **Sem filas:** com `npx cdk deploy -c filas=false`, a stack sobe sem SNS, SQS, Redis e worker, e os especialistas
+  rodam dentro da API.
 - **Worker no Fargate:** um serviço só, com a mesma imagem da API e o comando `copiloto-worker`, sem load balancer.
   Ele escala de 1 a 3 tarefas pela soma de `ApproximateNumberOfMessagesVisible` das filas.
 - **Visibilidade de 300 s** na AWS (120 s no emulador): a API espera 120 s, e sobra folga para os modelos de reserva.
 - **Desligamento:** o ECS manda SIGTERM e espera 30 s. Hoje o worker sai sem drenar, e o pedido em curso volta pela
   fila. Tratar o SIGTERM (parar de ler e terminar o que já pegou) reduz o retrabalho.
 - **Painel e alarme:** o painel "Copiloto" mostra, por fila, as mensagens visíveis, a idade da mais antiga e as em
-  processamento, além das DLQs, do worker e do Redis. O alarme `copiloto-dlq-com-pedido` dispara com uma mensagem
-  em qualquer DLQ, porque ela é um atendimento que o atendente viu falhar.
+  processamento. Mostra também o SNS (publicados, entregues e falhas), as DLQs, o worker e o Redis (CPU do Valkey,
+  memória usada e conexões). Esses gráficos só existem com filas. O alarme `copiloto-dlq-com-pedido` dispara com
+  uma mensagem em qualquer DLQ, porque ela é um atendimento que o atendente viu falhar.

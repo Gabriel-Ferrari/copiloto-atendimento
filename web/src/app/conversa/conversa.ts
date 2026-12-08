@@ -25,7 +25,7 @@ export class Conversa {
   // cada exemplo mostra uma parte do copiloto: assuntos em paralelo, um assunto que espera outro, golpe (com a
   // devolução do Pix para aprovar), contestação que vira memória do cliente e resposta tirada da base com a fonte
   protected readonly exemplos = [
-    'Perdi meu cartão, bloqueia ele e me diz qual é o meu limite do Pix à noite.',
+    'Bloqueia meu cartão de crédito e me diz qual é o meu limite do Pix à noite.',
     'Mandei um Pix de 1500 pra pessoa errada. Pede a devolução e me diz como fica meu saldo depois.',
     'Caí num golpe da falsa central e fiz um Pix de 1500 reais.',
     'Apareceu uma compra de 899,90 no meu cartão de crédito que eu não fiz.',
