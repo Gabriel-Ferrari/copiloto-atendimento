@@ -48,7 +48,13 @@ def especialistas_do_banco(banco: Banco, registro: RegistroDeAcoes) -> list[Espe
         Especialista(
             nome="cartoes",
             descricao="Cartão de crédito ou débito: compras, fatura, limite, bloqueio, perda, roubo, compra não reconhecida.",
-            instrucoes="Você cuida de cartões. Para compra não reconhecida, mostre as últimas compras e confirme qual é antes de contestar.",
+            instrucoes=(
+                "Você cuida de cartões. Antes de bloquear, veja os cartões com listar_cartoes. O cartão está identificado "
+                "quando o cliente diz o final ou o tipo ('de crédito', 'de débito') e só um cartão dele é desse tipo, ou "
+                "quando ele tem um cartão só: nesses casos, bloqueie esse cartão sem perguntar de novo. Se não estiver "
+                "identificado, não bloqueie e pergunte qual é. Só bloqueie mais de um cartão se o cliente pedir. Para "
+                "compra não reconhecida, mostre as últimas compras e confirme qual é antes de contestar."
+            ),
             ferramentas=tuple(ferramentas_de_cartoes(banco, registro)),
             sensiveis=("bloquear_cartao", "abrir_contestacao"),
         ),
