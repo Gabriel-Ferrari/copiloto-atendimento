@@ -12,7 +12,7 @@ from copiloto.agentes.prompts import contexto_do_cliente
 from copiloto.agentes.triagem import BOAS_VINDAS, FORA_DO_ESCOPO, SEGURANCA, Triagem
 from copiloto.dominio import Banco, Contexto
 from copiloto.grafo.estado import Estado
-from copiloto.guardrails import citacoes_sem_base
+from copiloto.guardrails import citacoes_sem_base, prazos_e_valores_sem_fonte
 from copiloto.memoria.cliente import lembrancas
 
 RESPOSTAS_FIXAS = {
@@ -51,15 +51,19 @@ def no_especialista(agente: CompiledStateGraph, banco: Banco):
         except Exception:  # memória ajuda, mas não pode derrubar o atendimento
             log.warning("Sem memória do cliente %s neste turno.", cliente.id, exc_info=True)
             fatos = []
+        contexto = contexto_do_cliente(cliente, fatos)
         resultado = await agente.ainvoke(
-            {"messages": estado["messages"], "contexto_cliente": contexto_do_cliente(cliente, fatos)},
-            context=runtime.context,
+            {"messages": estado["messages"], "contexto_cliente": contexto}, context=runtime.context
         )
         sugestao = resultado["messages"][-1].text or SEM_SUGESTAO
-        consultado = [
-            m.text for m in resultado["messages"] if isinstance(m, ToolMessage) and m.name == "buscar_conhecimento"
+        ferramentas = [m for m in resultado["messages"] if isinstance(m, ToolMessage)]
+        base = [m.text for m in ferramentas if m.name == "buscar_conhecimento"]
+        alertas = [f"Fonte citada que não veio da base: [{c}]" for c in citacoes_sem_base(sugestao, base)]
+        # prazo ou valor vale se veio de qualquer consulta (base, extrato, limites) ou do contexto do cliente
+        consultado = [contexto, *(m.text for m in ferramentas)]
+        alertas += [
+            f"Prazo ou valor que não veio das consultas: {t}" for t in prazos_e_valores_sem_fonte(sugestao, consultado)
         ]
-        alertas = [f"Fonte citada que não veio da base: [{c}]" for c in citacoes_sem_base(sugestao, consultado)]
         return {"sugestao": sugestao, "alertas": alertas}
 
     return especialista

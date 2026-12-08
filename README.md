@@ -24,7 +24,8 @@ Banco, clientes e normas são **fictícios** (`src/copiloto/dados/`).
 - **Guardrails:**
   - CPF e número de cartão são mascarados antes de chegar ao modelo ou ao histórico;
   - as ferramentas leem o cliente da sessão, nunca do modelo;
-  - uma fonte citada que não veio da base aparece como alerta para o atendente.
+  - uma fonte citada que não veio da base aparece como alerta para o atendente;
+  - um prazo ou valor que não veio de nenhuma consulta também ("7 dias úteis" quando a norma diz "até 7 dias").
 - **Resiliência e custo:** retentativa nos nós e no modelo para 429/500, limite de chamadas por execução e
   degradação elegante (sem memória, o atendimento segue).
 - **Passo a passo ao vivo:** a API responde em SSE, e o front mostra triagem, ferramentas e resultados conforme acontecem.
@@ -107,7 +108,7 @@ O CI (`.github/workflows/ci.yml`) roda lint, testes e o build do front a cada pu
 ## Próximos passos
 
 Fácil:
-- [ ] Alerta para prazo ou valor sem fonte: a resposta pode prometer "7 dias úteis" sem citar a base. Estender
+- [x] Alerta para prazo ou valor sem fonte: a resposta pode prometer "7 dias úteis" sem citar a base. Estender
       `guardrails.citacoes_sem_base`.
 - [ ] Decidir cada ação separadamente no painel (aprovar uma, recusar outra).
 - [ ] Testes do front (Vitest) para `sse.ts` e `AtendimentoService`.

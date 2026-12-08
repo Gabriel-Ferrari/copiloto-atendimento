@@ -1,4 +1,4 @@
-from copiloto.guardrails import citacoes_sem_base, mascarar
+from copiloto.guardrails import citacoes_sem_base, mascarar, prazos_e_valores_sem_fonte
 
 
 def test_mascara_cartao_e_mantem_os_quatro_ultimos():
@@ -21,3 +21,21 @@ def test_citacao_inventada_vira_alerta():
     )
     assert citacoes_sem_base(resposta, consultado) == ["Regulamento, item 4.2"]
     assert citacoes_sem_base("Sem citação nenhuma.", []) == []
+
+
+def test_prazo_mais_especifico_que_a_base_vira_alerta():
+    consultado = ["[pix/MED] A devolução sai em até 7 dias."]
+    assert prazos_e_valores_sem_fonte("O valor volta em 7 dias úteis.", consultado) == ["7 dias úteis"]
+    assert prazos_e_valores_sem_fonte("O valor volta em até 7 dias.", consultado) == []
+
+
+def test_prazo_e_valor_em_outro_formato_nao_alertam():
+    consultado = ["p-2001 06/12 R$ 1.500,00 para Carlos M.", "Bloqueio cautelar por 72 horas."]
+    resposta = "O Pix de R$ 1500 (1.500,00 reais) fica bloqueado por 72h."
+    assert prazos_e_valores_sem_fonte(resposta, consultado) == []
+
+
+def test_valor_que_nenhuma_consulta_trouxe_vira_alerta():
+    consultado = ["Segunda via do cartão: R$ 25,00."]
+    resposta = "A segunda via custa R$ 30,00 (ou 25 reais no app), e a entrega leva 10 dias."
+    assert prazos_e_valores_sem_fonte(resposta, consultado) == ["10 dias", "R$ 30,00"]

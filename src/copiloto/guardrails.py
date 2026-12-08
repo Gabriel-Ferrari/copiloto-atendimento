@@ -1,6 +1,7 @@
 """Proteções aplicadas antes de qualquer texto chegar ao modelo ou ser salvo."""
 
 import re
+from decimal import Decimal
 
 _CARTAO = re.compile(r"\b(?:\d[ -]?){12,18}\d\b")  # 13 a 19 dígitos, com ou sem espaço ou hífen
 _CPF = re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b")
@@ -29,3 +30,32 @@ def citacoes_sem_base(resposta: str, consultado: list[str]) -> list[str]:
     """
     fontes = set().union(*(citacoes(t) for t in consultado)) if consultado else set()
     return sorted(citacoes(resposta) - fontes)
+
+
+_PRAZO = re.compile(r"\b(\d+)\s*(dias?|horas?|h|m[eê]s(?:es)?)(\s+[úu]teis)?\b", re.I)
+_VALOR = re.compile(r"R\$\s?(\d[\d.]*(?:,\d{1,2})?)|\b(\d[\d.]*(?:,\d{1,2})?)\s*reais\b", re.I)
+
+
+def _prazo(m: re.Match[str]) -> tuple[int, str, bool]:
+    """'72h' e '72 horas' viram a mesma coisa; 'dias úteis' continua diferente de 'dias'."""
+    unidade = m[2].lower()
+    canonica = "dias" if unidade.startswith("dia") else "horas" if unidade.startswith("h") else "meses"
+    return int(m[1]), canonica, bool(m[3])
+
+
+def _valor(m: re.Match[str]) -> Decimal:
+    return Decimal((m[1] or m[2]).rstrip(".").replace(".", "").replace(",", "."))
+
+
+def prazos_e_valores_sem_fonte(resposta: str, consultado: list[str]) -> list[str]:
+    """Prazos e valores em reais da resposta que não aparecem em nada do que o copiloto consultou neste turno.
+
+    O modelo às vezes arredonda ou inventa: promete "7 dias úteis" quando a norma diz "até 7 dias".
+    shortcut: só números em algarismo ("sete dias" passa sem alerta); estender se aparecer nos evals.
+    """
+    fonte = "\n".join(consultado)
+    prazos = {_prazo(m) for m in _PRAZO.finditer(fonte)}
+    valores = {_valor(m) for m in _VALOR.finditer(fonte)}
+    sem_fonte = [m[0] for m in _PRAZO.finditer(resposta) if _prazo(m) not in prazos]
+    sem_fonte += [m[0] for m in _VALOR.finditer(resposta) if _valor(m) not in valores]
+    return list(dict.fromkeys(sem_fonte))
