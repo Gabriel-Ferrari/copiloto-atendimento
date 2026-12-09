@@ -64,7 +64,10 @@ O caminho de uma mensagem:
 1. A API mascara CPF e número de cartão. O modelo e o histórico nunca veem o dado completo.
 2. A **triagem** decide os assuntos. Regras fixas resolvem o óbvio sem chamar o modelo (perda de cartão, Pix,
    golpe, só um "oi"). O resto vai para o modelo, com saída estruturada. Ele devolve um ou mais assuntos e quem
-   espera o resultado de quem.
+   espera o resultado de quem. Assunto de banco que nenhum especialista atende (investimento, empréstimo, seguro)
+   é `fora_escopo`. Junto de um pedido atendido ("meu saldo e opções de investimento"), o especialista responde só
+   a parte dele, e o aviso de que o canal não atende o resto entra fixo no fim: com a regra só no prompt, o modelo
+   ainda indicava consultor ou agência que nenhuma consulta trouxe.
 3. O **despachar** manda os assuntos em ondas, com `Send`. Os independentes rodam em paralelo. O dependente roda na
    onda seguinte, com a resposta do anterior no pedido.
 4. Cada **especialista** (cartões, Pix, conta) é um agente do `create_agent`, com as próprias ferramentas. Ele lê a
@@ -390,13 +393,14 @@ AWS (marcado no código).
 
 ### Avaliação
 
-- **Triagem:** `evals/avaliar_triagem.py` roda o modelo de verdade contra 58 casos de referência em
-  `evals/triagem.jsonl`. Eles se dividem em sete grupos: base (16), curta (8), digitação (6), ambígua (5), vários
-  assuntos (5), dependência (6) e vários turnos (12). Dez casos têm mais de um assunto, e neles o eval confere também
+- **Triagem:** `evals/avaliar_triagem.py` roda o modelo de verdade contra 64 casos de referência em
+  `evals/triagem.jsonl`. Eles se dividem em oito grupos: base (16), curta (8), digitação (6), ambígua (5), vários
+  assuntos (5), dependência (6), vários turnos (12) e escopo (6). Dez casos têm mais de um assunto, e neles o eval confere também
   quem espera quem. Os de vários turnos trazem as mensagens anteriores do cliente e do atendente, e só acertam se a
   triagem levar a conversa em conta: "sim" depois de uma pergunta sobre o cartão, "e do Pix?" depois do limite do
-  cartão, um pedido de senha no meio de outro assunto. O último resultado, com o Nova 2 Lite, foi 53/58 nas
-  categorias (11/12 nos vários turnos) e 9/10 nas dependências.
+  cartão, um pedido de senha no meio de outro assunto. Os de escopo pegam investimento na primeira mensagem, junto
+  do saldo ou sozinho, "quero uma carteira equilibrada" depois dele e o "esquece" que encerra. O último resultado,
+  com o Nova 2 Lite, foi 59/64 nas categorias (11/12 nos vários turnos, 6/6 no escopo) e 8/10 nas dependências.
 - **Respostas (LLM-as-judge):** `evals/avaliar_respostas.py` lê as revisões guardadas no Postgres. Cada uma tem a
   pergunta, a sugestão, o que os especialistas consultaram e o que o atendente fez. Um juiz de outra família que o
   modelo principal (por padrão o Gemini 4 Hydrogen) responde a critérios de sim ou não:
@@ -542,7 +546,7 @@ Tudo fica em `infra/` (CDK em TypeScript), numa stack só, `Copiloto`:
 
 ## Qualidade
 
-- **Testes:** `uv run pytest -q` roda 136 testes com um modelo falso, sem chave e sem custo. O do `BancoPostgres` só
+- **Testes:** `uv run pytest -q` roda 142 testes com um modelo falso, sem chave e sem custo. O do `BancoPostgres` só
   roda com `DATABASE_URL`. Os testes cobrem:
   - o grafo: ondas em paralelo e com dependência, aprovação que segura a onda seguinte, redação que falha ou
     inventa um valor, ação recusada, ação corrigida, ação repetida e a fila de modelos;
@@ -714,6 +718,8 @@ O projeto segue em andamento. O que já foi feito está marcado; o resto não te
       copiloto não pede o id ao cliente), engano vai para a devolução voluntária e golpe para o MED, alerta de ação
       prometida que não rodou e texto sem negrito.
 - [x] Conversas de vários turnos no eval da triagem.
+- [x] Fora do escopo desde a primeira mensagem: investimento junto de um pedido atendido vira aviso fixo, sem
+      indicar consultor; "esquece" e "obrigado" no meio da conversa não recebem outro "Olá".
 - [x] Critérios de tom no juiz: uma voz só, pedido de dado que o banco não pede, jargão, acolhimento e próximo passo,
       com casos rotulados para calibrar o juiz. O markdown já sai no guardrail.
 - [ ] Testes do front (Vitest) para `sse.ts` e `AtendimentoService`.

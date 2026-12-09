@@ -22,6 +22,7 @@ class Estado(MessagesState):
     sugestao: NotRequired[str | None]  # as partes juntadas, na ordem da triagem
     alertas: NotRequired[list[str]]  # o que a revisão do atendente precisa olhar com mais cuidado
     consultas: NotRequired[list[dict[str, str]]]  # ferramenta e texto do que os especialistas desta mensagem leram
+    fora_do_escopo: NotRequired[str]  # o pedido que este canal não atende, ao lado dos atendidos; vazio se não houver
 
 
 class Pedido(TypedDict):
@@ -31,3 +32,4 @@ class Pedido(TypedDict):
     messages: list[AnyMessage]
     destinos: list[str]
     anteriores: NotRequired[dict[str, str]]  # assunto → texto da resposta dele
+    fora_do_escopo: NotRequired[str]  # o especialista não responde essa parte: o aviso entra fixo no juntar

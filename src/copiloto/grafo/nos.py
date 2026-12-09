@@ -1,6 +1,7 @@
 """Nós do grafo. Cada fábrica recebe o que o nó precisa (injeção de dependência) e devolve a função do nó."""
 
 import logging
+import re
 from collections.abc import Mapping
 from typing import Any
 from uuid import uuid4
@@ -33,8 +34,15 @@ RESPOSTAS_FIXAS = {
     FORA_DO_ESCOPO: "{nome}, esse assunto não é atendido por este canal. Posso ajudar com cartões, Pix ou sua conta?",
     BOAS_VINDAS: "Olá, {nome}! Como posso ajudar? Por aqui eu cuido de cartões, Pix e da sua conta.",
 }
+# no meio da conversa ("esquece", "obrigado"), sem o "Olá" de quem acabou de chegar
+NO_MEIO_DA_CONVERSA = {
+    BOAS_VINDAS: "Certo, {nome}. Se precisar de mais alguma coisa, por aqui eu cuido de cartões, Pix e da sua conta.",
+}
 log = logging.getLogger(__name__)
 SEM_SUGESTAO = "Não consegui montar uma sugestão para essa mensagem. Responda manualmente."
+# fixo: só com o lembrete no prompt, o modelo ainda indicava consultor, agência ou telefone que o banco não informou
+AVISO_FORA_DO_ESCOPO = "O pedido sobre {assunto} não é atendido por este canal."
+JA_AVISADO = re.compile(r"não (?:é|são) atendid[oa]s? por este canal", re.I)  # o especialista já escreveu o aviso
 
 
 def no_triagem(triagem: Triagem):
@@ -50,6 +58,7 @@ def no_triagem(triagem: Triagem):
             "sugestao": None,
             "alertas": [],
             "consultas": [],
+            "fora_do_escopo": decisao.fora_do_escopo,
         }
         if destinos[0] in RESPOSTAS_FIXAS:  # resposta fixa vem sempre sozinha
             return Command(goto=destinos[0], update=atualizacao)
@@ -79,6 +88,7 @@ def despachar(estado: Estado) -> Command:
                     messages=estado["messages"],
                     destinos=estado["destinos"],
                     anteriores={e: partes[e]["texto"] for e in espera.get(d, []) if e in partes},
+                    fora_do_escopo=estado.get("fora_do_escopo", ""),
                 ),
             )
             for d in onda
@@ -104,7 +114,8 @@ async def responder(
     divisao = divisao_de_assuntos(assunto, pedido["destinos"], pedido.get("anteriores"))
     *antes, pergunta = pedido["messages"]
     # só na conversa deste especialista: a do atendimento guarda a mensagem como o cliente escreveu
-    mensagens = [*antes, HumanMessage(foco_no_assunto(pergunta.text, assunto, pedido["destinos"]))]
+    foco = foco_no_assunto(pergunta.text, assunto, pedido["destinos"], pedido.get("fora_do_escopo", ""))
+    mensagens = [*antes, HumanMessage(foco)]
     resultado = await agente.ainvoke(
         {"messages": mensagens, "contexto_cliente": "\n\n".join(filter(None, [do_cliente, divisao]))},
         context=contexto,
@@ -139,6 +150,8 @@ def no_juntar(redator: Runnable, banco: Banco, acoes: frozenset[str] = frozenset
             except Exception:  # as respostas coladas soam pior, mas o atendente revisa antes de enviar
                 log.warning("Falha na redação da resposta; seguem as respostas de cada assunto.", exc_info=True)
         sugestao = sem_markdown(sugestao)
+        if (fora := estado.get("fora_do_escopo")) and sugestao != SEM_SUGESTAO and not JA_AVISADO.search(sugestao):
+            sugestao = f"{sugestao}\n\n{AVISO_FORA_DO_ESCOPO.format(assunto=fora)}"
         consultas = [c for _, p in partes for c in p["consultas"]]
         base = [c["texto"] for c in consultas if c["ferramenta"] == "buscar_conhecimento"]
         alertas = [f"Fonte citada que não veio da base: [{c}]" for c in citacoes_sem_base(sugestao, base)]
@@ -161,10 +174,11 @@ def no_juntar(redator: Runnable, banco: Banco, acoes: frozenset[str] = frozenset
     return juntar
 
 
-def no_resposta_fixa(modelo_de_texto: str, banco: Banco):
+def no_resposta_fixa(modelo_de_texto: str, banco: Banco, no_meio: str | None = None):
     def resposta_fixa(estado: Estado, runtime: Runtime[Contexto]) -> dict:
         nome = banco.buscar_cliente(runtime.context.cliente_id).primeiro_nome
-        return {"sugestao": modelo_de_texto.format(nome=nome)}
+        texto = no_meio if no_meio and len(estado["messages"]) > 1 else modelo_de_texto
+        return {"sugestao": texto.format(nome=nome)}
 
     return resposta_fixa
 

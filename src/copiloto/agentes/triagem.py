@@ -79,6 +79,8 @@ class Decisao:
     motivo: str
     # assunto → os assuntos cujo resultado ele usa na resposta; quem não está aqui roda na primeira onda
     espera: dict[str, list[str]] = field(default_factory=dict)
+    # o pedido fora do escopo que veio junto dos atendidos ("meu saldo e opções de investimento"): o aviso é fixo
+    fora_do_escopo: str = ""
 
 
 def _depende(assunto: str, de: str, espera: dict[str, list[str]]) -> bool:
@@ -131,8 +133,15 @@ class Triagem:
             "Golpe ou tentativa de golpe (SMS, ligação ou mensagem falsa em nome do banco), ameaça ou extorsão, "
             "quando não há compra no cartão nem Pix já feito para resolver."
         )
-        opcoes[BOAS_VINDAS] = "Só cumprimento ou pedido de ajuda, sem dizer o assunto."
-        opcoes[FORA_DO_ESCOPO] = "Assunto que não é deste banco ou que nenhum especialista atende."
+        opcoes[BOAS_VINDAS] = (
+            "Só cumprimento ou pedido de ajuda sem dizer o assunto ('oi', 'preciso de ajuda'), ou o cliente encerrando "
+            "ou desistindo ('obrigado', 'esquece', 'deixa pra lá'). Mensagem que diz um assunto, mesmo um que não "
+            "atendemos, não é boas_vindas."
+        )
+        opcoes[FORA_DO_ESCOPO] = (
+            "Assunto que nenhum especialista acima atende, mesmo sendo de banco: investimentos e aplicações, "
+            "empréstimo, financiamento, seguro, consórcio, previdência, câmbio. Também o que não é de banco."
+        )
         Categoria = Literal[tuple(opcoes)]
         # um par por dependência, em vez de um dict com o assunto na chave: esquema fixo, que o Nova e o Gemini seguem
         Dependencia = create_model(
@@ -158,6 +167,14 @@ class Triagem:
                     "Quase sempre vazia.",
                 ),
             ),
+            fora_do_escopo=(
+                str,
+                Field(
+                    default="",
+                    description="Com fora_escopo junto de outra categoria: o pedido fora do escopo em poucas palavras, "
+                    "como 'investimentos'. Vazio nos outros casos.",
+                ),
+            ),
             motivo=(str, Field(description="Uma frase curta com o porquê.")),
         )
         self._especialistas = {e.nome for e in especialistas}
@@ -171,7 +188,10 @@ class Triagem:
             "cartão ou conta citados só como meio de "
             "pagamento, causa ou parte do relato não são assunto à parte: 'paguei a fatura com Pix' é só cartões, e "
             "'SMS pedindo um Pix para desbloquear o cartão' é só segurança. Use mais de uma categoria apenas quando "
-            "houver dois pedidos, como 'meu limite do Pix e quais são meus cartões'.\n\n"
+            "houver dois pedidos, como 'meu limite do Pix e quais são meus cartões'. Um pedido atendido e outro fora "
+            "do escopo na mesma mensagem levam as duas categorias: 'meu saldo e opções de investimento' é conta e "
+            "fora_escopo. Use as mensagens anteriores para entender a última: depois de um pedido de investimento, "
+            "'quero uma carteira equilibrada' continua fora_escopo.\n\n"
             "Com mais de uma categoria, diga em dependencias quando um assunto só pode ser respondido depois do "
             "resultado de outro: em 'cancela o Pix agendado e me diz como fica meu saldo', conta espera pix, porque "
             "o saldo muda com o cancelamento. Assuntos que se resolvem cada um por si não têm dependência: 'meu "
@@ -191,4 +211,5 @@ class Triagem:
         if not especialistas:
             return Decisao((saida.categorias[0],), "modelo", saida.motivo)
         destinos, espera = sanear_dependencias(especialistas, [(d.assunto, d.espera) for d in saida.dependencias])
-        return Decisao(destinos, "modelo", saida.motivo, espera)
+        fora = (saida.fora_do_escopo.strip() or "esse outro assunto") if FORA_DO_ESCOPO in saida.categorias else ""
+        return Decisao(destinos, "modelo", saida.motivo, espera, fora)

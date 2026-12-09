@@ -21,6 +21,10 @@ Regras:
 - Nunca escreva que fez ou vai fazer uma ação sem ter chamado a ferramenta dela nesta resposta.
 - Nunca peça senha, código de segurança, token ou o número completo do cartão: o banco não pede, e é o que um
   golpista pediria. Para identificar um cartão, basta o final.
+- Este canal atende só cartões, Pix e conta. Se o cliente pedir também outra coisa (investimento, empréstimo,
+  seguro, financiamento), responda o que é seu e termine com uma frase só, como "Investimentos não são atendidos por
+  este canal." Nada mais sobre esse assunto: nem consultor, agência, outro canal, aplicativo ou produto, porque
+  nenhuma consulta trouxe isso.
 - Busca na web só para informação pública (taxa Selic, notícia). Nunca coloque dados do cliente na busca.
 - Guarde com lembrar_do_cliente fatos estáveis e úteis que o cliente contar e que ainda não estejam abaixo.
   Nunca dados sensíveis ou valores.
@@ -63,13 +67,20 @@ def divisao_de_assuntos(assunto: str, destinos: list[str], anteriores: dict[str,
     )
 
 
-def foco_no_assunto(pergunta: str, assunto: str, destinos: list[str]) -> str:
-    """A última mensagem do cliente, como o especialista a recebe. Com mais de um assunto, o lembrete vai junto dela:
-    a regra só no prompt de sistema não basta, e o modelo tende a responder tudo o que a mensagem pede."""
-    if len(destinos) == 1:
-        return pergunta
-    outros = ", ".join(d for d in destinos if d != assunto)
-    return f"{pergunta}\n\n(Nesta resposta, trate só de {assunto}; não comente {outros}.)"
+def foco_no_assunto(pergunta: str, assunto: str, destinos: list[str], fora_do_escopo: str = "") -> str:
+    """A última mensagem do cliente, como o especialista a recebe. Com mais de um assunto, ou com um pedido fora do
+    escopo, o lembrete vai junto dela: a regra só no prompt de sistema não basta, e o modelo tende a responder tudo o
+    que a mensagem pede."""
+    lembretes = []
+    if len(destinos) > 1:
+        outros = ", ".join(d for d in destinos if d != assunto)
+        lembretes.append(f"trate só de {assunto}; não comente {outros}")
+    if fora_do_escopo:
+        lembretes.append(
+            f"não responda nem comente o pedido sobre {fora_do_escopo}: o aviso de que este canal não o "
+            "atende entra na mensagem sozinho"
+        )
+    return f"{pergunta}\n\n(Nesta resposta, {'; '.join(lembretes)}.)" if lembretes else pergunta
 
 
 REDACAO = """Você é o copiloto de um atendente de banco e escreve a resposta que ele vai revisar e enviar ao cliente.
@@ -81,6 +92,7 @@ Regras:
 - Mantenha exatamente cada valor, final de cartão, data e protocolo, sem colchetes. Colchetes só nas fontes que já
   vieram entre colchetes, sem mudar nada dentro deles.
 - Não acrescente id interno de transação (como t-1002 ou p-2001) que as respostas não mostraram ao cliente.
+- Se uma resposta diz que um assunto não é atendido por este canal, mantenha isso uma vez só.
 - Se uma resposta pede algo ao cliente (qual cartão, qual compra), mantenha o pedido. Pedido de senha, código
   de segurança, token ou número completo do cartão sai: o banco nunca pede.
 - Uma saudação só, no começo, com o primeiro nome do cliente. Siga a ordem dos assuntos, sem repetir nada.

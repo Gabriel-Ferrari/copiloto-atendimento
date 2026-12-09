@@ -56,3 +56,9 @@
 {"grupo": "turnos", "historico": [["cliente", "Caí num golpe pelo WhatsApp"], ["atendente", "Ana, sinto muito. Não passe senha nem código para ninguém. O que aconteceu na conversa?"]], "texto": "mandei um Pix de 1500 pra eles, dá pra pedir de volta?", "esperado": "pix", "nota": "o golpe virou um Pix a devolver"}
 {"grupo": "turnos", "historico": [["cliente", "oi"], ["atendente", "Olá, Ana! Como posso ajudar?"]], "texto": "o de sempre, meu saldo", "esperado": "conta"}
 {"grupo": "turnos", "historico": [["cliente", "Quero contestar uma compra"], ["atendente", "Ana, qual compra? Me diga o valor e a data."]], "texto": "a de 899 na Loja XPTO, e já bloqueia o cartão de crédito também", "esperado": "cartoes", "nota": "dois pedidos do mesmo assunto"}
+{"grupo": "escopo", "texto": "verifique meu saldo e de boas opcoes de investimento pra ele", "esperado": "conta", "nota": "fora_escopo junto: o especialista diz que investimento não é daqui"}
+{"grupo": "escopo", "texto": "? me ajude com meus investimentos", "esperado": "fora_escopo"}
+{"grupo": "escopo", "texto": "Quero fazer um empréstimo pessoal", "esperado": "fora_escopo"}
+{"grupo": "escopo", "historico": [["cliente", "verifique meu saldo e de boas opcoes de investimento pra ele"], ["atendente", "Bruno, seu saldo disponível é de R$ 48.210,00. Investimentos não são atendidos por este canal."]], "texto": "quero uma carteira equilibrada", "esperado": "fora_escopo"}
+{"grupo": "escopo", "historico": [["cliente", "me ajude com meus investimentos"], ["atendente", "Bruno, esse assunto não é atendido por este canal. Posso ajudar com cartões, Pix ou sua conta?"]], "texto": "esquece?", "esperado": "boas_vindas"}
+{"grupo": "escopo", "historico": [["cliente", "Qual meu saldo?"], ["atendente", "Bruno, seu saldo disponível é de R$ 48.210,00."]], "texto": "obrigado, era só isso", "esperado": "boas_vindas"}

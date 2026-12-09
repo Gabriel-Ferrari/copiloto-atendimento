@@ -28,6 +28,7 @@ from copiloto.fila.no import no_especialista_remoto
 from copiloto.fila.transporte import Transporte
 from copiloto.grafo.estado import Estado
 from copiloto.grafo.nos import (
+    NO_MEIO_DA_CONVERSA,
     RESPOSTAS_FIXAS,
     despachar,
     no_especialista,
@@ -84,7 +85,7 @@ def montar_grafo(
             retry_policy=RETENTATIVA,
         )
     for nome, texto in RESPOSTAS_FIXAS.items():
-        grafo.add_node(nome, no_resposta_fixa(texto, banco))
+        grafo.add_node(nome, no_resposta_fixa(texto, banco, NO_MEIO_DA_CONVERSA.get(nome)))
     # a redação usa a mesma fila de modelos; se todos falharem, seguem as respostas de cada assunto coladas
     acoes = frozenset(n for e in especialistas for n in e.sensiveis)
     grafo.add_node("juntar", no_juntar(modelo.with_fallbacks(reservas) if reservas else modelo, banco, acoes))

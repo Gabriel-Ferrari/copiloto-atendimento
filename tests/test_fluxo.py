@@ -309,3 +309,45 @@ async def test_modelo_fora_do_ar_passa_a_vez_ao_proximo_da_fila(store, banco, an
     (pausa,) = (await grafo.aget_state(config("t10"))).interrupts
     assert (pausa.value["destinos"], pausa.value["triagem_por"]) == (["conta"], "modelo")
     assert pausa.value["sugestao"] == "Ana, seu pacote é o Essencial."
+
+
+async def test_boas_vindas_no_meio_da_conversa_sem_novo_ola(montar, ana):
+    grafo = montar()
+    await grafo.ainvoke({"messages": [HumanMessage("oi")]}, config("t-oi"), context=ana)
+    (pausa,) = (await grafo.aget_state(config("t-oi"))).interrupts
+    assert pausa.value["sugestao"].startswith("Olá, Ana!")
+
+    await grafo.ainvoke(Command(resume={"acao": "aprovar"}), config("t-oi"), context=ana)
+    await grafo.ainvoke({"messages": [HumanMessage("bom dia")]}, config("t-oi"), context=ana)
+    (pausa,) = (await grafo.aget_state(config("t-oi"))).interrupts
+    # quem já está conversando não recebe outro "Olá" ("esquece", "obrigado")
+    assert pausa.value["sugestao"].startswith("Certo, Ana.")
+
+
+async def test_pedido_fora_do_escopo_vira_aviso_fixo_no_fim(montar, ana, monkeypatch):
+    grafo = montar([AIMessage("Ana, seu saldo disponível é de R$ 2.350,00.")])
+    decisao = Decisao(("conta",), "modelo", "Teste.", {}, "investimentos")
+
+    async def decidir_(self, mensagens):
+        return decisao
+
+    monkeypatch.setattr(Triagem, "decidir", decidir_)
+    entrada = {"messages": [HumanMessage("meu saldo e opções de investimento")]}
+    await grafo.ainvoke(entrada, config("t-fora"), context=ana)
+    (pausa,) = (await grafo.aget_state(config("t-fora"))).interrupts
+    assert pausa.value["sugestao"] == (
+        "Ana, seu saldo disponível é de R$ 2.350,00.\n\nO pedido sobre investimentos não é atendido por este canal."
+    )
+
+
+async def test_aviso_fora_do_escopo_nao_se_repete(montar, ana, monkeypatch):
+    texto = "Ana, seu saldo disponível é de R$ 2.350,00. Investimentos não são atendidos por este canal."
+    grafo = montar([AIMessage(texto)])
+
+    async def decidir_(self, mensagens):
+        return Decisao(("conta",), "modelo", "Teste.", {}, "investimentos")
+
+    monkeypatch.setattr(Triagem, "decidir", decidir_)
+    await grafo.ainvoke({"messages": [HumanMessage("saldo e investimentos")]}, config("t-avisado"), context=ana)
+    (pausa,) = (await grafo.aget_state(config("t-avisado"))).interrupts
+    assert pausa.value["sugestao"] == texto

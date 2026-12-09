@@ -57,9 +57,9 @@ def test_sem_regra_fica_para_o_modelo(triagem, texto):
 
 
 class ClassificadorFalso:
-    def __init__(self, categorias: list[str], dependencias: list[tuple[str, str]] = ()) -> None:
+    def __init__(self, categorias: list[str], dependencias: list[tuple[str, str]] = (), fora: str = "") -> None:
         pares = [SimpleNamespace(assunto=a, espera=e) for a, e in dependencias]
-        self.saida = SimpleNamespace(categorias=categorias, dependencias=pares, motivo="Teste.")
+        self.saida = SimpleNamespace(categorias=categorias, dependencias=pares, motivo="Teste.", fora_do_escopo=fora)
 
     async def ainvoke(self, mensagens):
         return self.saida
@@ -77,6 +77,20 @@ async def test_modelo_manda_um_especialista_por_assunto(triagem, categorias, des
     triagem._classificador = ClassificadorFalso(categorias)
     decisao = await triagem.decidir([HumanMessage("qual meu limite do pix e quais são meus cartões?")])
     assert (decisao.destinos, decisao.por) == (destinos, "modelo")
+
+
+@pytest.mark.parametrize(
+    ("categorias", "fora", "esperado"),
+    [
+        (["conta", "fora_escopo"], "investimentos", "investimentos"),  # o pedido de fora vai junto, para o aviso
+        (["conta", "fora_escopo"], " ", "esse outro assunto"),  # sem nome, o aviso ainda sai
+        (["conta"], "investimentos", ""),  # sem a categoria, o nome solto não vale
+    ],
+)
+async def test_pedido_fora_do_escopo_junto_de_um_atendido(triagem, categorias, fora, esperado):
+    triagem._classificador = ClassificadorFalso(categorias, fora=fora)
+    decisao = await triagem.decidir([HumanMessage("verifique meu saldo e de boas opcoes de investimento")])
+    assert decisao.destinos == ("conta",) and decisao.fora_do_escopo == esperado
 
 
 @pytest.mark.parametrize(
