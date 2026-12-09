@@ -45,14 +45,14 @@ export class Painel {
     return itens;
   });
 
-  /** Tokens do atendimento inteiro e o custo pelo preço da API paga (o nível gratuito não cobra). */
+  /** Tokens do atendimento inteiro e o custo pelo preço do Bedrock, quando todos os modelos que responderam têm preço. */
   protected readonly consumo = computed(() => {
     const c = this.atendimento.consumo();
     if (!c) return null;
     const tokens = `${(c.tokens_entrada + c.tokens_saida).toLocaleString('pt-BR')} tokens`;
     if (c.custo_usd === null) return tokens;
     const custo = c.custo_usd.toLocaleString('pt-BR', { maximumSignificantDigits: 2 });
-    return `${tokens}, cerca de US$ ${custo} pelo preço da API paga`;
+    return `${tokens}, cerca de US$ ${custo} no Bedrock`;
   });
 
   /** Ação sensível parada na aprovação: chamada sem resultado enquanto há ações pendentes. */

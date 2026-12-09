@@ -9,15 +9,8 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import { Construct } from 'constructs';
 import { Api } from './api';
+import { arnsDosModelos, doBedrock, MODELOS_DO_JUIZ } from './modelos';
 
-/**
- * O juiz da Lambda, de outra família que o copiloto (o Nova), para não favorecer o próprio estilo. Na calibração
- * (evals/juiz_casos.jsonl, 3 rodadas), o Qwen3 235B foi o mais certeiro do Bedrock: 7 ou 8 casos sem erro de 12, e o
- * veredito certo em 11. Se ele falhar (limite, alta demanda), julga a reserva, o GLM 4.7 (6 a 8 de 12, veredito em
- * 10). O Nova Pro fez 5 ou 6 e saiu do formato num caso. Os dois rodam na Região da stack, sem perfil.
- */
-export const MODELO_JUIZ = 'qwen.qwen3-235b-a22b-2507-v1:0';
-const RESERVA_JUIZ = 'zai.glm-4.7';
 
 export interface AuditoriaProps {
     readonly api: Api;
@@ -57,8 +50,9 @@ export class Auditoria extends Construct {
             memorySize: 1024, // o langchain inteiro carrega na partida
             timeout: cdk.Duration.minutes(2), // o modelo com até 3 tentativas
             environment: {
-                MODELO_JUIZ: `bedrock_converse:${MODELO_JUIZ}`,
-                RESERVA_JUIZ: `bedrock_converse:${RESERVA_JUIZ}`,
+                // a fila do juiz, do melhor para o pior (infra/lib/modelos.ts)
+                MODELO_JUIZ: doBedrock(MODELOS_DO_JUIZ[0]),
+                RESERVAS_JUIZ: MODELOS_DO_JUIZ.slice(1).map(doBedrock).join(','),
                 EVENTOS_BARRAMENTO: this.barramento.eventBusName,
             },
         });
@@ -77,7 +71,7 @@ export class Auditoria extends Construct {
         });
 
         // Menor privilégio: a API publica, a gravação só grava item novo, o juiz publica o julgamento e chama só os
-        // dois modelos dele.
+        // modelos da fila dele.
         const papelDaApi = api.servico.taskDefinition.taskRole;
         this.barramento.grantPutEventsTo(papelDaApi);
         api.servico.taskDefinition.defaultContainer!.addEnvironment('EVENTOS_BARRAMENTO', this.barramento.eventBusName);
@@ -87,9 +81,7 @@ export class Auditoria extends Construct {
         this.juiz.addToRolePolicy(
             new iam.PolicyStatement({
                 actions: ['bedrock:InvokeModel'],
-                resources: [MODELO_JUIZ, RESERVA_JUIZ].map(
-                    (modelo) => `arn:aws:bedrock:${stack.region}::foundation-model/${modelo}`,
-                ),
+                resources: arnsDosModelos(stack, MODELOS_DO_JUIZ),
             }),
         );
     }

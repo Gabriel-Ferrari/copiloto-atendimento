@@ -13,18 +13,9 @@ import { Acoes } from './acoes';
 import { Banco } from './banco';
 import { Filas, PREFIXO } from './filas';
 import { Redis } from './redis';
+import { arnsDosModelos, doBedrock, MODELO_EMBEDDINGS, MODELOS_DO_ATENDIMENTO } from './modelos';
 import { AMBIENTE_DO_RASTREIO, ligarRastreio } from './rastreio';
 
-/**
- * O Amazon Nova 2 Lite pelo perfil global do Bedrock: qualquer Região comercial atende, com mais vazão.
- * É da própria AWS: os modelos da Anthropic passam pelo Marketplace, que o plano Free não libera.
- */
-export const PERFIL_BEDROCK = 'global.amazon.nova-2-lite-v1:0';
-const MODELO_BASE = 'amazon.nova-2-lite-v1:0';
-/** O reserva da fila de modelos (`modelos_reserva` em config.py), sem perfil: chamado na própria Região. */
-export const RESERVA_BEDROCK = 'mistral.mistral-large-3-675b-instruct';
-/** Os embeddings da memória e da base (`modelo_embeddings` em config.py), também na própria Região. */
-export const MODELO_EMBEDDINGS = 'amazon.titan-embed-text-v2:0';
 
 /**
  * Criado à mão antes do primeiro deploy, com as chaves do .env (passo a passo no README).
@@ -78,7 +69,9 @@ export class Api extends Construct {
         // O CDK constrói a imagem com o Docker local (Dockerfile na raiz) e publica no ECR do bootstrap.
         this.imagem = ecs.ContainerImage.fromAsset(path.join(__dirname, '../..'), { platform: Platform.LINUX_AMD64 });
         this.ambienteComum = {
-            MODELO: `bedrock_converse:${PERFIL_BEDROCK}`,
+            // a fila do atendimento, do melhor para o pior (infra/lib/modelos.ts)
+            MODELO: doBedrock(MODELOS_DO_ATENDIMENTO[0]),
+            MODELOS_RESERVA: MODELOS_DO_ATENDIMENTO.slice(1).map(doBedrock).join(','),
             AWS_DEFAULT_REGION: stack.region,
             // libpq: uma URL vazia, e o resto (host, usuário, senha) nas variáveis PG* abaixo
             DATABASE_URL: 'postgresql://',
@@ -150,18 +143,12 @@ export class Api extends Construct {
             remoto.filas.topico.grantPublish(this.servico.taskDefinition.taskRole);
         }
 
-        // Só o Nova, pelo perfil global, o Mistral reserva e o Titan dos embeddings. O perfil pode mandar o pedido
-        // para outra Região, por isso o modelo base do Nova vai com Região curinga; os outros rodam na da stack.
+        // Só os modelos da fila do atendimento e o Titan dos embeddings.
         this.bedrock = new iam.Policy(this, 'Bedrock', {
             statements: [
                 new iam.PolicyStatement({
                     actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
-                    resources: [
-                        `arn:aws:bedrock:${stack.region}:${stack.account}:inference-profile/${PERFIL_BEDROCK}`,
-                        `arn:aws:bedrock:*::foundation-model/${MODELO_BASE}*`,
-                        `arn:aws:bedrock:${stack.region}::foundation-model/${RESERVA_BEDROCK}`,
-                        `arn:aws:bedrock:${stack.region}::foundation-model/${MODELO_EMBEDDINGS}`,
-                    ],
+                    resources: arnsDosModelos(stack, [...MODELOS_DO_ATENDIMENTO, MODELO_EMBEDDINGS]),
                 }),
             ],
         });

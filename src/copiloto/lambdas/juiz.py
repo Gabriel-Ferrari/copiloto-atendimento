@@ -18,6 +18,7 @@ import boto3
 from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import Runnable, RunnableLambda
 
+from copiloto.agentes.fila import exigir_formato
 from copiloto.auditoria import JULGADA, AuditoriaNoEventBridge
 from copiloto.dependencias import criar_modelo
 from copiloto.juiz import CRITERIOS, Julgamento, concorda, detalhes, mensagens
@@ -27,14 +28,17 @@ NAMESPACE = "Copiloto/Juiz"
 
 def com_nome(modelo: BaseChatModel, nome: str) -> Runnable:
     """O julgamento e o modelo que julgou: com a reserva, a trilha diz de qual dos dois veio."""
-    return modelo.with_structured_output(Julgamento) | RunnableLambda(lambda julgamento: (julgamento, nome))
+    # julgamento vazio (o modelo respondeu em texto) é erro: a fila passa a vez ao próximo
+    estruturado = modelo.with_structured_output(Julgamento) | RunnableLambda(exigir_formato)
+    return estruturado | RunnableLambda(lambda julgamento: (julgamento, nome))
 
 
 @cache
 def juiz() -> Runnable:
-    """O `MODELO_JUIZ` e, se ele falhar (limite, alta demanda), a `RESERVA_JUIZ` na hora: o `criar_modelo` não repete
-    o pedido no SDK."""
-    nomes = [os.environ["MODELO_JUIZ"], *filter(None, [os.environ.get("RESERVA_JUIZ")])]
+    """O `MODELO_JUIZ` e, se ele falhar (limite, alta demanda, julgamento fora do formato), as `RESERVAS_JUIZ`, em
+    ordem e na hora: o `criar_modelo` não repete o pedido no SDK."""
+    reservas = os.environ.get("RESERVAS_JUIZ", "").split(",")
+    nomes = [os.environ["MODELO_JUIZ"], *filter(None, (n.strip() for n in reservas))]
     principal, *reservas = [com_nome(criar_modelo(nome), nome) for nome in nomes]
     return principal.with_fallbacks(reservas).with_retry(stop_after_attempt=3)
 

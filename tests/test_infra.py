@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from copiloto.config import Configuracoes
+
 RAIZ = Path(__file__).resolve().parent.parent
 TEMPLATE = RAIZ / "infra/cdk.out/Copiloto.template.json"
 CACHING_DISABLED = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"  # política gerenciada do CloudFront
@@ -121,13 +123,29 @@ def test_health_check_na_rota_que_nao_chama_o_modelo(recursos):
     assert grupo["HealthCheckPath"] == "/api/saude"
 
 
-def test_bedrock_so_para_o_modelo_principal_o_reserva_e_os_embeddings(recursos):
+def _modelo_base(nome: str) -> str:
+    """`bedrock_converse:us.amazon.nova-pro-v1:0` vira `amazon.nova-pro-v1:0`: o que aparece no ARN do modelo."""
+    modelo = nome.removeprefix("bedrock_converse:")
+    return modelo.split(".", 1)[1] if modelo.startswith(("us.", "global.")) else modelo
+
+
+def test_bedrock_so_para_a_fila_do_atendimento_e_os_embeddings(recursos):
     # a política da API e do worker; o juiz da auditoria tem a dele (test_lambdas_da_trilha_com_menor_privilegio)
     [declaracao] = [d for d in declaracoes_da_role(recursos, "web") if "bedrock:InvokeModel" in acoes(d)]
     assert "*" not in declaracao["Resource"]
-    modelos = ("nova-2-lite", "mistral-large-3", "titan-embed-text-v2")
-    assert all(any(m in json.dumps(r) for m in modelos) for r in declaracao["Resource"])
-    assert all(any(m in json.dumps(r) for r in declaracao["Resource"]) for m in modelos)
+    cfg = Configuracoes(_env_file=None)
+    modelos = [_modelo_base(m) for m in (cfg.modelo, *cfg.modelos_reserva.split(","))] + [cfg.modelo_embeddings]
+    recursos_da_api = [json.dumps(r) for r in declaracao["Resource"]]
+    assert all(any(m in r for m in modelos) for r in recursos_da_api)  # nenhum modelo além da fila
+    assert all(any(f"foundation-model/{m}" in r for r in recursos_da_api) for m in modelos)
+
+
+def test_a_fila_da_aws_e_a_mesma_do_config(recursos):
+    """Os padrões de config.py (o `make` local) e o ambiente da AWS (infra/lib/modelos.ts) não se desencontram."""
+    cfg = Configuracoes(_env_file=None)
+    assert ambiente(recursos)["MODELO"] == cfg.modelo
+    assert ambiente(recursos)["MODELOS_RESERVA"] == cfg.modelos_reserva
+    assert ambiente(recursos, "worker")["MODELOS_RESERVA"] == cfg.modelos_reserva
 
 
 def test_cloudfront_entrega_a_api_sem_cache_e_so_em_https(recursos):
@@ -344,11 +362,12 @@ def test_lambdas_da_trilha_com_menor_privilegio(recursos):
     assert permissoes(JUIZ) == {"events:PutEvents", "bedrock:InvokeModel"}  # sem segredo: só a role da Lambda
     role = funcao(recursos, JUIZ)["Role"]["Fn::GetAtt"][0]
     [bedrock] = [d for d in declaracoes(recursos, role) if "bedrock:InvokeModel" in acoes(d)]
-    modelos = [json.dumps(r) for r in _lista(bedrock["Resource"])]  # só o juiz e a reserva
-    assert len(modelos) == 2 and "qwen3-235b" in modelos[0] and "glm-4.7" in modelos[1]
     ambiente = funcao(recursos, JUIZ)["Environment"]["Variables"]
-    assert ambiente["MODELO_JUIZ"] == "bedrock_converse:qwen.qwen3-235b-a22b-2507-v1:0"
-    assert ambiente["RESERVA_JUIZ"] == "bedrock_converse:zai.glm-4.7"
+    fila = [ambiente["MODELO_JUIZ"], *ambiente["RESERVAS_JUIZ"].split(",")]
+    assert fila[0] == "bedrock_converse:global.amazon.ergo-1.0" and len(fila) == 5
+    recursos_do_juiz = [json.dumps(r) for r in _lista(bedrock["Resource"])]  # só a fila do juiz
+    assert all(any(_modelo_base(m) in r for m in fila) for r in recursos_do_juiz)
+    assert all(any(f"foundation-model/{_modelo_base(m)}" in r for r in recursos_do_juiz) for m in fila)
 
 
 @pytest.mark.parametrize("nome", ["web", "worker"])

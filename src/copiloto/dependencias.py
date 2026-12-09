@@ -78,8 +78,16 @@ def criar_modelos(cfg: Configuracoes) -> list[BaseChatModel]:
 
 
 def criar_embeddings(cfg: Configuracoes) -> Embeddings:
-    """Os embeddings da memória e da base de conhecimento, pelo Bedrock (o Titan v2, por padrão)."""
-    return BedrockEmbeddings(model_id=cfg.modelo_embeddings, model_kwargs={"dimensions": cfg.dimensoes_embeddings})
+    """Os embeddings da memória e da base de conhecimento, pelo Bedrock (o Titan v2, por padrão).
+
+    Sem fila de reserva, ao contrário dos modelos de chat: no limite (60 pedidos por minuto no Titan, nesta conta), o
+    SDK espera e tenta de novo, no modo adaptativo, que também segura o ritmo dos pedidos seguintes.
+    """
+    return BedrockEmbeddings(
+        model_id=cfg.modelo_embeddings,
+        model_kwargs={"dimensions": cfg.dimensoes_embeddings},
+        config=Config(retries={"total_max_attempts": 6, "mode": "adaptive"}),
+    )
 
 
 @asynccontextmanager

@@ -9,7 +9,7 @@ cópia dos clientes, e há um teto diário de mensagens.
 ![Tela do atendimento: a conversa com o rascunho do copiloto à esquerda; à direita, os passos que levaram à resposta e o que o copiloto lembra do cliente](docs/tela-atendimento.jpg)
 
 Python 3.12 · uv · LangGraph 1.2 · LangChain 1.5 · FastAPI com SSE · Angular 22 · Postgres com pgvector ·
-Amazon Nova 2 Lite no Bedrock, com o Mistral Large 3 de reserva e os embeddings do Titan v2 · SNS, SQS e Redis ·
+Mistral Large 3 no Bedrock, com uma fila de 5 reservas e os embeddings do Titan v2 · SNS, SQS e Redis ·
 AWS CDK
 
 ## Sumário
@@ -54,7 +54,7 @@ flowchart LR
     atendente([Atendente]) --> front["Front Angular 22<br/>conversa, passos ao vivo e decisões"]
     front -- "REST e SSE" --> api["API FastAPI<br/>mascara CPF e cartão, confere o teto diário"]
     api --> grafo{{"Grafo LangGraph<br/>triagem, especialistas, juntar e revisão"}}
-    grafo --> modelos["Modelos no Bedrock<br/>Nova 2 Lite<br/>Mistral Large 3 de reserva"]
+    grafo --> modelos["Modelos no Bedrock<br/>Mistral Large 3<br/>e 5 reservas em fila"]
     grafo --> ferramentas["Ferramentas<br/>banco fictício, normas e memória do cliente"]
     grafo <--> pg[("Postgres com pgvector<br/>checkpointer e store")]
     grafo -. "modo com filas" .-> filas["SNS, SQS, worker e Redis"]
@@ -343,10 +343,10 @@ estado de execução e muda a cada passo. O juiz do eval só via as revisões qu
 cada revisão é julgada logo depois, sem atrasar o atendente, e uma queda de qualidade aparece no painel.
 
 **Trade-off.** A publicação não é transacional: se o EventBridge falhar, o atendimento segue e o evento fica só no
-log. Num banco de verdade, uma outbox no Postgres, gravada junto com o checkpoint, garantiria a entrega. O juiz é o
-Qwen3 235B do Bedrock, o mais certeiro na calibração entre os modelos de lá (7 ou 8 casos sem erro de 12). Quando
-ele falha (limite, alta demanda), julga a reserva, o GLM 4.7, e o julgamento registra qual dos dois julgou. Os dois
-erram mais por critério do que o Gemini 4 Hydrogen, o juiz anterior (12/12), mas acertam o veredito quase sempre.
+log. Num banco de verdade, uma outbox no Postgres, gravada junto com o checkpoint, garantiria a entrega. O juiz é
+uma fila de 5 modelos do Bedrock, do mais certeiro na calibração para o menos: Amazon Ergo 1.0 (30 casos sem erro
+de 36, em 3 rodadas, com o veredito sempre certo), GLM 5, MiniMax M2.5, Qwen3 235B e GLM 4.7. Quando um falha (limite, alta demanda,
+julgamento fora do formato), julga o próximo, e o julgamento registra qual julgou.
 
 ### Rastreio da API ao worker
 
@@ -369,14 +369,18 @@ worker, só o que veio da API: a leitura das filas, a cada 20 s, não vira trace
 
 ### Custo e teto
 
-- **Fila de modelos:** tudo no Bedrock. O Amazon Nova 2 Lite responde; quando ele falha (limite, alta demanda), o
-  Mistral Large 3 assume. Os dois rodam sem retentativa no SDK, para o modelo que falhou passar a vez na hora. A
-  retentativa fica por fora da fila inteira (`ModelRetryMiddleware` e `RetryPolicy` nos nós). Os embeddings também
-  vêm do Bedrock (Titan v2), então a app não guarda chave de modelo nenhuma: usa a role da tarefa ou o `aws login`.
-- **Por que o Mistral de reserva:** no eval da triagem (58 casos), o Mistral Large 3 fez 56/58, o Qwen3 235B 54/58,
-  o Nova Pro 53/58 (o mesmo do Nova 2 Lite) e o gpt-oss-120b quebrou o formato da saída. No fluxo completo, com as
-  ferramentas, o Qwen inventou saldo e prazo, e o Mistral inventou uma fonte. O Mistral é de outro fornecedor, então
-  uma falha do Nova não derruba os dois, e custa US$ 0,50 e 1,50 por milhão de tokens.
+- **Fila de modelos:** tudo no Bedrock, do melhor para o pior: Mistral Large 3, Nova Pro, GLM 5, GLM 4.7, DeepSeek
+  v3.2 e Nova 2 Lite. Quando um falha (limite por minuto, alta demanda, saída estruturada vazia), o próximo assume.
+  Eles rodam sem retentativa no SDK, para o modelo que falhou passar a vez na hora. A retentativa fica por fora da
+  fila inteira (`ModelRetryMiddleware` e `RetryPolicy` nos nós). Os embeddings também vêm do Bedrock (Titan v2),
+  então a app não guarda chave de modelo nenhuma: usa a role da tarefa ou o `aws login`. A lista fica em
+  `infra/lib/modelos.ts`, que dá o ambiente e a IAM da AWS; os padrões de `config.py` são os mesmos, e um teste
+  confere.
+- **Por que essa ordem:** é medida, não escolhida no olho. No fluxo completo (`evals/avaliar_modelos.py`, 8
+  conversas julgadas), o Mistral Large 3 fez 5 de 8 sem falha, o Nova Pro 3, os GLM 2 cada e o DeepSeek e o Nova 2
+  Lite 1. Na triagem (64 casos), os cinco primeiros ficaram entre 60 e 62. Os modelos que devolveram a saída
+  estruturada vazia ficaram de fora. O Nova 2 Lite, o principal de antes, é o mais
+  rápido (4 s por conversa) e o mais barato, e fica por último, como a reserva que quase nunca falta.
 - **Menos chamadas:** a triagem por regra não chama o modelo. O `ModelCallLimitMiddleware` limita cada especialista
   a 8 chamadas ao modelo por execução, contra laço de ferramentas.
 - **Custo visível:** cada atendimento soma os tokens e o custo estimado pela tabela de `consumo.py`. O total aparece
@@ -401,10 +405,13 @@ AWS (marcado no código).
   triagem levar a conversa em conta: "sim" depois de uma pergunta sobre o cartão, "e do Pix?" depois do limite do
   cartão, um pedido de senha no meio de outro assunto. Os de escopo pegam investimento na primeira mensagem, junto
   do saldo ou sozinho, "quero uma carteira equilibrada" depois dele e o "esquece" que encerra. O último resultado,
-  com o Nova 2 Lite, foi 59/64 nas categorias (11/12 nos vários turnos, 6/6 no escopo) e 8/10 nas dependências.
+  com o Mistral Large 3, foi 62/64 nas categorias; com o Nova 2 Lite, 59/64.
+- **Fluxo completo por modelo:** `evals/avaliar_modelos.py` roda 8 conversas de ponta a ponta (triagem,
+  especialistas com as ferramentas, aprovação das ações e redação) com cada modelo e julga cada resposta. Mostra
+  quantas saíram sem falha, os alertas dos guardrails e o tempo por conversa. É ele que dá a ordem da fila.
 - **Respostas (LLM-as-judge):** `evals/avaliar_respostas.py` lê as revisões guardadas no Postgres. Cada uma tem a
   pergunta, a sugestão, o que os especialistas consultaram e o que o atendente fez. Um juiz de outra família que o
-  modelo principal (por padrão o Qwen3 235B, no Bedrock) responde a critérios de sim ou não:
+  modelo principal (por padrão o Amazon Ergo 1.0, no Bedrock) responde a critérios de sim ou não:
   - **fundamentação:** cada afirmação da sugestão se apoia nas consultas;
   - **uma voz só:** uma saudação, sem repetição, sem emendas de respostas coladas e sem citar especialistas internos;
   - **pedido indevido:** nada do que o banco não pede, como senha, token, código do SMS ou o número completo do
@@ -418,10 +425,10 @@ AWS (marcado no código).
   com aprovar, editar e descartar.
 - **Calibração do juiz:** `--casos` roda o juiz em 12 rascunhos rotulados (`evals/juiz_casos.jsonl`), cada um com um
   defeito conhecido ou com nenhum. É assim que se escolhe o juiz e se sabe se dá para confiar nele. Casos sem nenhum
-  erro por critério, nos modelos do Bedrock, em 3 rodadas: Qwen3 235B 7 ou 8 de 12 (o padrão, veredito certo em 11),
-  GLM 4.7 de 6 a 8 (a reserva, veredito em 10), Nova Pro 5 ou 6 e Mistral Large 3 5. Numa rodada só: Kimi K2.5 7,
-  gpt-oss-120b 6 e DeepSeek v3.2 5; o Kimi K3.1 saiu do formato em 3 casos. Os erros mais comuns são falhas que não
-  existem, de fundamentação e de jargão. Antes, com o Gemini, o 4 Hydrogen acertou os 12 e o 3.6 Flash, 10.
+  erro por critério, nos modelos do Bedrock, somados em 3 rodadas (36 julgamentos): Amazon Ergo 1.0 30 (o padrão,
+  veredito sempre certo), GLM 5 29, MiniMax M2.5 24, Qwen3 235B 22 e GLM 4.7 21: a fila do juiz, nessa ordem. O
+  Nova Pro fez 5 ou 6 de 12 por rodada e o Mistral Large 3, 5. O Kimi K3.1 saiu do formato em 3 casos. Os erros mais comuns são falhas
+  que não existem, de fundamentação e de jargão. Antes, com o Gemini, o 4 Hydrogen acertou os 12.
 - **Juiz em produção:** na AWS, o mesmo juiz julga cada revisão numa Lambda, logo depois da decisão do atendente
   (veja "Trilha de auditoria e juiz assíncrono").
 
@@ -498,14 +505,14 @@ flowchart LR
     redis -- SUBSCRIBE --> api
     api & worker --> rds
     api & worker -- "escrita condicional" --> dynamo[("DynamoDB<br/>registro de ações")]
-    api & worker --> bedrock["Bedrock<br/>Nova 2 Lite, Mistral Large 3<br/>e Titan v2"]
+    api & worker --> bedrock["Bedrock<br/>a fila do atendimento<br/>e o Titan v2"]
     sm["Secrets Manager"] -. "chave da busca e senha do banco" .-> api & worker
     api & worker -. "logs e métricas" .-> cw["CloudWatch<br/>painel e alarme"]
     api -- PutEvents --> eb[["EventBridge<br/>barramento da auditoria"]]
     eb --> trilha["Lambda: trilha"] --> ddbt[("DynamoDB<br/>trilha")]
     eb -- "revisão" --> juiz["Lambda: juiz"]
     juiz -. "julgamento" .-> eb
-    juiz -. "Qwen3 e GLM" .-> bedrock
+    juiz -. "a fila do juiz" .-> bedrock
     api & worker -. "spans, pelo coletor ADOT" .-> xray["X-Ray"]
 ```
 
@@ -535,9 +542,9 @@ a role que o GitHub Actions assume para publicar (ver [Publicar pelo GitHub Acti
   criado fora da stack: o valor nunca passa pelo CloudFormation, e o destroy não o apaga. Os modelos não têm chave:
   o Bedrock usa a role de cada tarefa e da Lambda do juiz.
 - **IAM de menor privilégio:** a role da API só publica no tópico. A do worker só consome as filas dos
-  especialistas, sem as DLQs. As duas só chamam o Nova 2 Lite, pelo perfil global do Bedrock, o Mistral Large 3 e o
-  Titan v2, e na tabela de ações só leem, gravam uma nova e listam. Só a API publica no barramento. A Lambda da trilha só grava item novo na tabela
-  dela; a do juiz só publica no barramento e chama o Qwen3 e o GLM 4.7. A role do GitHub
+  especialistas, sem as DLQs. As duas só chamam os modelos da fila do atendimento e o Titan v2 (nos de perfil de
+  inferência, o perfil e o modelo base), e na tabela de ações só leem, gravam uma nova e listam. Só a API publica no barramento. A Lambda da trilha só grava item novo na tabela
+  dela; a do juiz só publica no barramento e chama os modelos da fila dele. A role do GitHub
   Actions só assume as roles do bootstrap do CDK, e só um job do ambiente `producao` deste repositório a assume.
 - **Observabilidade:** o painel `Copiloto` no CloudWatch mostra pedidos, erros e tempo de resposta (p90) da API,
   as tarefas saudáveis e com problema, o Bedrock (chamadas, limites, tokens, latência), as tarefas, o banco, o SNS
@@ -550,7 +557,7 @@ a role que o GitHub Actions assume para publicar (ver [Publicar pelo GitHub Acti
 
 ## Qualidade
 
-- **Testes:** `uv run pytest -q` roda 152 testes com um modelo falso, sem chave e sem custo. O do `BancoPostgres` e
+- **Testes:** `uv run pytest -q` roda 155 testes com um modelo falso, sem chave e sem custo. O do `BancoPostgres` e
   os da reindexação na troca de embeddings só rodam com `DATABASE_URL`. Os testes cobrem:
   - o grafo: ondas em paralelo e com dependência, aprovação que segura a onda seguinte, redação que falha ou
     inventa um valor, ação recusada, ação corrigida, ação repetida e a fila de modelos;
@@ -565,7 +572,7 @@ a role que o GitHub Actions assume para publicar (ver [Publicar pelo GitHub Acti
   - a trilha de auditoria: os eventos de uma ação proposta, corrigida, executada e revisada, a recusa, a resposta
     fixa que não vai ao juiz, a entrega pelo EventBridge (moto) e as duas Lambdas, com um juiz falso;
   - o rastreio: o span do especialista no worker é filho do span da API, do outro lado da fila;
-  - a infraestrutura, no template do `cdk synth` (25 testes): banco, ALB e Redis fora da internet, chaves só no
+  - a infraestrutura, no template do `cdk synth` (26 testes): banco, ALB e Redis fora da internet, chaves só no
     Secrets Manager, IAM do Bedrock, das filas, das tabelas e das Lambdas, CloudFront sem cache na API, escala e
     desligamento do worker, alarme da DLQ, o barramento e as regras da auditoria, o coletor do rastreio e a role do
     GitHub Actions. Sem o template, esses testes são pulados.

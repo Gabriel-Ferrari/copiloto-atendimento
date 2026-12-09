@@ -8,12 +8,20 @@ class Configuracoes(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     tavily_api_key: SecretStr | None = None
-    # o Amazon Nova pelo Bedrock: credenciais da AWS (role da tarefa, ou `aws login` na máquina), sem chave aqui.
-    # Os modelos da Anthropic no Bedrock passam pelo Marketplace, que o plano Free da AWS não libera.
-    modelo: str = "bedrock_converse:global.amazon.nova-2-lite-v1:0"
-    # tentados em ordem quando o anterior falha, separados por vírgula: o Mistral Large 3, também no Bedrock, foi o
-    # melhor reserva no eval da triagem (56/58). A IAM da AWS (infra/lib/api.ts) libera só o Nova e o Mistral.
-    modelos_reserva: str = "bedrock_converse:mistral.mistral-large-3-675b-instruct"
+    # A fila de modelos do Bedrock, do melhor para o pior, medida pelos evals (a tabela em infra/lib/modelos.ts, que é
+    # a mesma da AWS; um teste confere). Credenciais da AWS: a role da tarefa, ou o `aws login` na máquina.
+    modelo: str = "bedrock_converse:mistral.mistral-large-3-675b-instruct"
+    # tentados em ordem quando o anterior falha (limite por minuto, alta demanda, saída fora do formato)
+    modelos_reserva: str = ",".join(
+        f"bedrock_converse:{m}"
+        for m in (
+            "us.amazon.nova-pro-v1:0",
+            "zai.glm-5",
+            "zai.glm-4.7",
+            "deepseek.v3.2",
+            "global.amazon.nova-2-lite-v1:0",
+        )
+    )
     # o Titan v2 pelo Bedrock, que empatou com o gemini-embedding-001 no eval da busca (evals/avaliar_busca.py). Trocar
     # o modelo ou as dimensões reindexa o store na partida (memoria/persistencia.py).
     modelo_embeddings: str = "amazon.titan-embed-text-v2:0"

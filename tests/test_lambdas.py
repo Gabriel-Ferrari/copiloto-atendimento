@@ -64,6 +64,45 @@ def test_trilha_grava_em_ordem_e_sem_duplicar(aws, monkeypatch):
     assert float(itens[0]["detalhe"]["valor"]) == 12.5
 
 
+class _Modelo:
+    """Só o que o juiz usa do modelo: o julgamento estruturado, um erro (limite) ou None (respondeu em texto)."""
+
+    def __init__(self, saida: Julgamento | Exception | None) -> None:
+        self.saida = saida
+
+    def _julgar(self, _):
+        if isinstance(self.saida, Exception):
+            raise self.saida
+        return self.saida
+
+    def with_structured_output(self, esquema):
+        return RunnableLambda(self._julgar)
+
+
+def test_juiz_passa_a_vez_na_fila_ate_um_julgar(monkeypatch):
+    julgamento = Julgamento(
+        fundamentada="sim",
+        sem_apoio=[],
+        responde=True,
+        uma_voz=True,
+        pedidos_indevidos=[],
+        jargoes=[],
+        acolhe=True,
+        proximo_passo=True,
+        motivo="ok",
+    )
+    # o primeiro estourou o limite, o segundo respondeu em texto: julga o terceiro, e a trilha diz qual foi
+    modelos = {"a": _Modelo(RuntimeError("ThrottlingException")), "b": _Modelo(None), "c": _Modelo(julgamento)}
+    monkeypatch.setenv("MODELO_JUIZ", "a")
+    monkeypatch.setenv("RESERVAS_JUIZ", "b, c")
+    monkeypatch.setattr(juiz, "criar_modelo", modelos.__getitem__)
+    juiz.juiz.cache_clear()
+    try:
+        assert juiz.juiz().invoke("revisão") == (julgamento, "c")
+    finally:
+        juiz.juiz.cache_clear()
+
+
 def test_juiz_publica_o_julgamento_e_as_metricas(aws, monkeypatch, capsys):
     eventos, sqs = boto3.client("events"), boto3.client("sqs")
     eventos.create_event_bus(Name="copiloto")

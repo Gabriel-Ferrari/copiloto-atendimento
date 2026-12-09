@@ -14,7 +14,7 @@ Duas fontes:
 
     uv run python evals/avaliar_respostas.py
     uv run python evals/avaliar_respostas.py --casos
-    uv run python evals/avaliar_respostas.py --limite 40 --modelo bedrock_converse:zai.glm-4.7
+    uv run python evals/avaliar_respostas.py --limite 40 --modelo bedrock_converse:zai.glm-5
 """
 
 import argparse
@@ -80,9 +80,8 @@ async def calibrar(juiz: Any) -> None:
 
 async def main() -> None:
     args = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    # de outra família que o copiloto (o Nova), para o juiz não favorecer o próprio estilo. Nos casos rotulados, em 3
-    # rodadas: Qwen3 235B 7 ou 8 sem erro de 12, GLM 4.7 de 6 a 8, Nova Pro 5 ou 6 (09/12/2026; infra/lib/auditoria.ts)
-    juiz = "bedrock_converse:qwen.qwen3-235b-a22b-2507-v1:0"
+    # o primeiro da fila do juiz na AWS: o mais certeiro nos casos rotulados (a tabela em infra/lib/modelos.ts)
+    juiz = "bedrock_converse:global.amazon.ergo-1.0"
     args.add_argument("--modelo", default=juiz, help="o juiz; melhor que seja de outra família que o copiloto")
     args.add_argument("--limite", type=int, default=15, help="quantas revisões, das mais recentes")
     args.add_argument("--rpm", type=float, default=12, help="chamadas por minuto, com folga no limite do Bedrock")

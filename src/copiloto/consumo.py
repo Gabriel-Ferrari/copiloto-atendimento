@@ -13,10 +13,12 @@ NS_CONSUMO = ("consumo",)
 
 # US$ por milhão de tokens: entrada, entrada lida do cache e saída (que já inclui o raciocínio).
 # Mistral Large 3 no Bedrock: US$ 0,50 e 1,50 (aws.amazon.com/bedrock/pricing, 12/2026), sem desconto de cache.
+# Os outros da fila (GLM, DeepSeek) ficam sem preço: quando um deles responde, o painel mostra só os tokens.
 # shortcut: preços do Bedrock (perfil global) tirados de agregadores, não da AWS; conferir em aws.amazon.com/bedrock/pricing
 PRECOS = {
     "global.amazon.nova-2-lite-v1:0": (0.30, 0.075, 2.50),
     "mistral.mistral-large-3-675b-instruct": (0.50, 0.50, 1.50),
+    "us.amazon.nova-pro-v1:0": (0.80, 0.20, 3.20),
 }
 
 

@@ -2,8 +2,11 @@ from types import SimpleNamespace
 
 import pytest
 from langchain_core.messages import HumanMessage
+from langchain_core.runnables import RunnableLambda
+from pydantic import BaseModel
 
 from copiloto.agentes.especialistas import especialistas_do_banco
+from copiloto.agentes.fila import SaidaFora, saida_estruturada
 from copiloto.agentes.triagem import Triagem
 from copiloto.ferramentas.conexao import ferramentas_diretas
 from copiloto.memoria.registro import RegistroNoStore
@@ -120,3 +123,24 @@ async def test_dependencias_do_modelo_sao_saneadas(triagem, categorias, dependen
     triagem._classificador = ClassificadorFalso(categorias, dependencias)
     decisao = await triagem.decidir([HumanMessage("cancela o Pix agendado e me diz como fica meu saldo")])
     assert (decisao.destinos, decisao.espera) == (destinos, espera)
+
+
+class _Sim(BaseModel):
+    ok: bool = True
+
+
+class _Modelo:
+    """Só o que a fila usa do modelo: a saída estruturada, que vem pronta ou None (respondeu em texto)."""
+
+    def __init__(self, saida: _Sim | None) -> None:
+        self.saida = saida
+
+    def with_structured_output(self, esquema):
+        return RunnableLambda(lambda _: self.saida)
+
+
+def test_saida_fora_do_formato_passa_a_vez_ao_proximo_da_fila():
+    sem_formato, reserva = _Modelo(None), _Modelo(_Sim())
+    assert saida_estruturada(sem_formato, [reserva], _Sim).invoke("oi") == _Sim()
+    with pytest.raises(SaidaFora):  # sozinho, vira erro: o nó tenta de novo, em vez de quebrar adiante com None
+        saida_estruturada(sem_formato, [], _Sim).invoke("oi")
