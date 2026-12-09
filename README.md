@@ -337,11 +337,29 @@ AWS (marcado no código).
   O último resultado, com o Nova 2 Lite, foi 39/43 nas categorias e 6/7 nas dependências.
 - **Respostas (LLM-as-judge):** `evals/avaliar_respostas.py` lê as revisões guardadas no Postgres. Cada uma tem a
   pergunta, a sugestão, o que os especialistas consultaram e o que o atendente fez. Um juiz de outra família que o
-  modelo principal (por padrão o Gemini 3.8 Flash) diz se cada afirmação da sugestão se apoia nas consultas. O relatório cruza o veredito
+  modelo principal (por padrão o Gemini 4 Hydrogen) responde a critérios de sim ou não:
+  - **fundamentação:** cada afirmação da sugestão se apoia nas consultas;
+  - **uma voz só:** uma saudação, sem repetição, sem emendas de respostas coladas e sem citar especialistas internos;
+  - **pedido indevido:** nada do que o banco não pede, como senha, token, código do SMS ou o número completo do
+    cartão (a orientação da Febraban), nem o que o cliente não tem como saber, como o id de uma transação;
+  - **jargão:** siglas e termos técnicos, como "MED", só com explicação (a linguagem simples do guia do Banco Central
+    e da Lei 15.263/2025);
+  - **acolhimento:** quando o cliente relata um problema, a resposta reconhece a situação;
+  - **próximo passo:** o cliente sabe o que acontece agora e, quando as consultas trazem, em quanto tempo.
+
+  O markdown fica de fora: o guardrail já o tira antes de a sugestão chegar ao atendente. O relatório cruza o veredito
   com aprovar, editar e descartar.
+- **Calibração do juiz:** `--casos` roda o juiz em 12 rascunhos rotulados (`evals/juiz_casos.jsonl`), cada um com um
+  defeito conhecido ou com nenhum. É assim que se escolhe o juiz e se sabe se dá para confiar nele. Todos acertaram
+  o veredito (boa ou com problema) nos 12. Sem nenhum erro por critério: Gemini 4 Hydrogen 12/12 (o padrão), Gemini
+  3.6 Flash 10/12 e Nova Pro 8/12. Os erros foram o mesmo defeito contado em dois critérios ou, no Nova Pro, um
+  pedido indevido que passou.
 
 **Trade-off.** Os evals chamam o modelo de verdade, então ficam fora do CI. A concordância do juiz com o atendente é
-um sinal aproximado: uma edição pode ser só de tom.
+um sinal aproximado: as revisões guardadas vêm de testes, em que quem testa aprova rascunhos com defeito. Na última
+rodada (17 revisões), o tom derrubou a concordância de 71% para 53%. Seis das 17 respostas não acolhiam o cliente que
+relatou um roubo ou um golpe, e os prompts dos especialistas e da redação passaram a pedir esse acolhimento. Critérios de sim ou não são mais estáveis no juiz do que uma nota de 1 a 5, mas cada
+critério novo é mais uma chance de o juiz errar, e por isso a calibração vem antes.
 
 ### Ferramentas do banco num servidor MCP
 
@@ -458,7 +476,7 @@ Tudo fica em `infra/` (CDK em TypeScript), numa stack só, `Copiloto`:
 - **Lint:** `ruff check` e `ruff format --check` no Python, e `tsc` na infra.
 - **CI:** o GitHub Actions (`.github/workflows/ci.yml`) roda, a cada push, três jobs: lint e testes do Python, build
   do front, e synth da infra seguido de `tests/test_infra.py`. O `make check` roda o mesmo na máquina.
-- **Evals:** `uv run python evals/avaliar_triagem.py` e `make juiz`, descritos em [Avaliação](#avaliação).
+- **Evals:** `uv run python evals/avaliar_triagem.py` e `make juiz` (com `--casos`, a calibração do juiz), descritos em [Avaliação](#avaliação).
 
 ## Como rodar
 
@@ -581,7 +599,8 @@ O projeto segue em andamento. O que já foi feito está marcado; o resto não te
       copiloto não pede o id ao cliente), engano vai para a devolução voluntária e golpe para o MED, alerta de ação
       prometida que não rodou e texto sem negrito.
 - [ ] Conversas de vários turnos no eval.
-- [ ] Critérios de tom no juiz: uma voz só, texto sem markdown e nenhum pedido de dado que o banco não pede.
+- [x] Critérios de tom no juiz: uma voz só, pedido de dado que o banco não pede, jargão, acolhimento e próximo passo,
+      com casos rotulados para calibrar o juiz. O markdown já sai no guardrail.
 - [ ] Testes do front (Vitest) para `sse.ts` e `AtendimentoService`.
 
 **Identidade e demo pública**
