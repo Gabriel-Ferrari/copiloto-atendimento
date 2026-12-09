@@ -41,14 +41,8 @@ export class App implements OnInit {
   private readonly atendenteId = computed(() => this.login.atendente()?.id);
   protected readonly segmentos = computed(() => [...new Set(this.atendimento.clientes().map((c) => c.segmento))]);
   private readonly campoNome = viewChild<ElementRef<HTMLInputElement>>('campoNome');
-  private readonly botaoGoogle = viewChild<ElementRef<HTMLElement>>('botaoGoogle');
 
   constructor() {
-    // a tela de entrada apareceu: o Google desenha o botão nela
-    effect(() => {
-      const onde = this.botaoGoogle()?.nativeElement;
-      if (onde) untracked(() => this.login.mostrarBotao(onde));
-    });
     // trocou de atendente (visitante, Google ou de volta ao visitante): o atendimento aberto era do anterior
     effect(() => {
       if (!this.atendenteId()) return;

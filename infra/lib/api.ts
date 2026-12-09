@@ -30,7 +30,6 @@ export interface ApiProps {
     readonly acoes: Acoes;
     /** Sem eles, os especialistas rodam dentro da API (o modo do `make api` local). */
     readonly remoto?: { readonly filas: Filas; readonly redis: Redis };
-    readonly googleClientId?: string;
 }
 
 /** A API FastAPI em contêiner no ECS Fargate, atrás de um ALB interno. */
@@ -113,7 +112,6 @@ export class Api extends Construct {
                 logDriver: ecs.LogDrivers.awsLogs({ streamPrefix: 'api', logGroup: this.logs }),
                 environment: {
                     ...this.ambienteComum,
-                    ...(props.googleClientId ? { GOOGLE_CLIENT_ID: props.googleClientId } : {}),
                     // O link é público: visitantes não gastam os créditos sem limite (mensagens por dia).
                     TETO_DIARIO_VISITANTES: '200',
                     TETO_DIARIO_POR_ATENDENTE: '30',

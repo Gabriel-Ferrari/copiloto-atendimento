@@ -36,7 +36,8 @@ jobs:
           aws-region: us-east-2
       - run: npm ci && npx ng build
         working-directory: web
-      # GOOGLE_CLIENT_ID é variável, não segredo: o front mostra o botão do Google com ele. Vazia, só visitantes.
+      # GOOGLE_CLIENT_ID é variável, não segredo: o Cognito federa o Google com ele, e o segredo do client fica no
+      # Secrets Manager (GOOGLE_CLIENT_SECRET, lido pelo CloudFormation no deploy). Vazia, só visitantes.
       - run: npm ci && npx cdk deploy Copiloto --require-approval never -c googleClientId="$GOOGLE_CLIENT_ID"
         working-directory: infra
         env:

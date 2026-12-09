@@ -45,7 +45,7 @@ lint:
 
 synth: web/node_modules infra/node_modules
 	cd web && npx ng build
-	cd infra && npx cdk synth --quiet
+	cd infra && npx cdk synth --quiet -c googleClientId=exemplo.apps.googleusercontent.com  # o template com o Cognito, para os testes
 
 test: web/node_modules
 	uv run pytest
@@ -53,11 +53,11 @@ test: web/node_modules
 
 # Cria o segredo com as chaves do .env, ou atualiza se já existir; o comando não mostra as chaves.
 # Depois de atualizar, a tarefa no ar só lê o valor novo quando reinicia (um deploy novo, por exemplo).
-segredo: sessao-aws ## guarda a TAVILY_API_KEY do .env no Secrets Manager
+segredo: sessao-aws ## guarda TAVILY_API_KEY e GOOGLE_CLIENT_SECRET do .env no Secrets Manager
 	@if aws secretsmanager describe-secret --secret-id copiloto/chaves >/dev/null 2>&1; \
 		then acao="put-secret-value --secret-id"; else acao="create-secret --name"; fi; \
 	uv run python -c "import json; from dotenv import dotenv_values as v; e = v('.env'); \
-		print(json.dumps({'TAVILY_API_KEY': e.get('TAVILY_API_KEY') or ''}))" \
+		print(json.dumps({k: e.get(k) or '' for k in ('TAVILY_API_KEY', 'GOOGLE_CLIENT_SECRET')}))" \
 	| aws secretsmanager $$acao copiloto/chaves --secret-string file:///dev/stdin --query Name --output text
 
 deploy: sessao-aws synth ## publica na AWS só com visitantes (uns 20 min na primeira vez)

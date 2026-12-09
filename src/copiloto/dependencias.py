@@ -17,7 +17,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.store.base import BaseStore
 
-from copiloto.api.login import LoginGoogle, login_google
+from copiloto.api.login import LoginCognito, login_cognito
 from copiloto.api.teto import SEM_TETO, TetoDiario
 from copiloto.auditoria import Auditoria, AuditoriaNoLog, abrir_auditoria
 from copiloto.config import Configuracoes
@@ -41,7 +41,7 @@ class Dependencias:
     banco: Banco
     store: BaseStore
     registro: RegistroDeAcoes
-    login: LoginGoogle | None = None  # None: sem login, só visitantes
+    login: LoginCognito | None = None  # None: sem login, só visitantes
     teto: TetoDiario = SEM_TETO
     auditoria: Auditoria = field(default_factory=AuditoriaNoLog)  # a trilha: o EventBridge na AWS, o log aqui
 
@@ -130,9 +130,11 @@ async def abrir_dependencias(cfg: Configuracoes | None = None) -> AsyncIterator[
             transporte=transporte,  # sem ele, os especialistas rodam aqui mesmo
         )
         log.info("Especialistas: %s.", "nos workers, pelas filas" if transporte else "no processo da API")
-        if not cfg.google_client_id:
-            log.warning("Sem GOOGLE_CLIENT_ID: API sem login, todos entram como o atendente demo.")
-        login = login_google(cfg.google_client_id) if cfg.google_client_id else None
+        login = None
+        if cfg.cognito_pool_id and cfg.cognito_client_id and cfg.cognito_dominio:
+            login = login_cognito(cfg.cognito_pool_id, cfg.cognito_client_id, cfg.cognito_dominio)
+        else:
+            log.warning("Sem COGNITO_POOL_ID, COGNITO_CLIENT_ID e COGNITO_DOMINIO: API sem login, só visitantes.")
         teto = TetoDiario(cfg.teto_diario_visitantes, cfg.teto_diario_por_atendente)
         auditoria = abrir_auditoria(cfg.eventos_barramento)
         log.info("Trilha de auditoria: %s.", cfg.eventos_barramento or "no log")

@@ -12,7 +12,7 @@ from langgraph.store.memory import InMemoryStore
 
 from copiloto.agentes.triagem import Decisao, Triagem
 from copiloto.api.app import criar_app
-from copiloto.api.login import Atendente, LoginGoogle, TokenInvalido
+from copiloto.api.login import Atendente, LoginCognito, TokenInvalido
 from copiloto.api.teto import SEM_TETO, TetoDiario
 from copiloto.dependencias import Dependencias
 from copiloto.dominio import no_escopo
@@ -293,8 +293,10 @@ def test_login_opcional_separa_os_atendimentos(abrir_http):
     def como(token):
         return {"Authorization": f"Bearer {token}"}
 
-    with abrir_http(login=LoginGoogle("cliente-teste", verificar)) as http:
-        assert http.get("/api/login").json() == {"google_client_id": "cliente-teste"}  # público: o front precisa dele
+    dominio = "https://copiloto.auth.us-east-2.amazoncognito.com"
+    with abrir_http(login=LoginCognito(dominio, "cliente-teste", verificar)) as http:
+        # público: o front precisa dos dois para levar o atendente ao login
+        assert http.get("/api/login").json() == {"cognito": {"dominio": dominio, "client_id": "cliente-teste"}}
         assert http.get("/api/eu").json()["id"] == "atendente-demo"  # sem token: modo demo
         assert http.get("/api/clientes", headers=como("token-falso")).status_code == 401
         assert http.get("/api/eu", headers=como("token-maria")).json() == {"id": "google-1", "nome": "Maria"}

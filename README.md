@@ -170,7 +170,7 @@ Os detalhes do transporte estão em [docs/filas.md](docs/filas.md).
 | Rota | O que faz |
 |---|---|
 | `GET /api/saude` | health check do load balancer, sem tocar no modelo nem no banco |
-| `GET /api/login`, `GET /api/eu` | se o login do Google está ligado, e quem é o atendente |
+| `GET /api/login`, `GET /api/eu` | se o login pelo Cognito está ligado (domínio e app do front), e quem é o atendente |
 | `GET` e `POST /api/clientes` | lista e cria clientes fictícios |
 | `GET /api/clientes/{id}/memoria` | fatos guardados e ações registradas do cliente |
 | `DELETE /api/clientes/{id}/memoria/{chave}` | apaga um fato (LGPD) |
@@ -389,8 +389,11 @@ worker, só o que veio da API: a leitura das filas, a cada 20 s, não vira trace
 - **Teto diário:** na AWS, 200 mensagens por dia para todos os visitantes juntos e 30 por pessoa, no horário de
   Brasília. A recusa (429) vem antes de rodar o grafo. Um pedido recusado por conflito (409) não gasta o teto.
 - **Visitante anônimo:** sem login, cada navegador é um visitante, com um ID aleatório guardado nele. Cada um vê só
-  os próprios atendimentos (o de outro responde 404). O login com o Google é opcional: a API confere assinatura,
-  emissor, audiência e validade do token, e o atendente vem do token, nunca do corpo do pedido.
+  os próprios atendimentos (o de outro responde 404). O login com o Google é opcional, pelo Cognito: o front vai à
+  página de login do pool, que manda direto ao Google, e na volta troca o código pelos tokens (authorization code
+  com PKCE, sem segredo no navegador). A API confere assinatura (pelas chaves públicas do pool), emissor, app,
+  validade e se é o token de identidade, e o atendente vem do token, nunca do corpo do pedido. Quem entra pelo
+  Google fica com o ID do Google, o mesmo de antes do Cognito: os clientes e atendimentos dele continuam dele.
 
 **Trade-off.** O teto lê e soma sem atomicidade: dois pedidos ao mesmo tempo podem passar um do limite. Trocar de ID
 escapa do teto por pessoa, mas não do teto geral. O preço do Nova na tabela vem de agregadores, não da página da
@@ -472,8 +475,8 @@ cliente viria de um token autenticado, nunca de um argumento. Os testes montam a
   os testes trocam tudo por versões falsas.
 - **Especialista novo é um item de lista.** Um item em `especialistas_do_banco` e a triagem e o grafo se ajustam. Na
   AWS, o nome entra também em `ASSUNTOS`, em `infra/lib/filas.ts`, e um teste confere as duas listas.
-- **Identidade de fora, sem senha guardada aqui.** O Google autentica, e a API só confere o token. Trocar pelo
-  Cognito, com o Google federado, muda só quem confere o token.
+- **Identidade de fora, sem senha guardada aqui.** O Google autentica, o Cognito emite o token e a API só confere.
+  Outro provedor (Microsoft, SAML da empresa) é mais um no pool, sem mudar a API.
 - **Embeddings de 1024 dimensões (Titan v2).** O índice HNSW do pgvector aceita até 2000. Trocar o modelo ou as
   dimensões reindexa na partida: com outra dimensão na coluna, a API refaz a tabela de vetores e grava de novo o que
   estava indexado (a base e a memória dos clientes), sob uma trava do Postgres para a API e o worker não fazerem isso
@@ -557,7 +560,7 @@ a role que o GitHub Actions assume para publicar (ver [Publicar pelo GitHub Acti
 
 ## Qualidade
 
-- **Testes:** `uv run pytest -q` roda 155 testes com um modelo falso, sem chave e sem custo. O do `BancoPostgres` e
+- **Testes:** `uv run pytest -q` roda 162 testes com um modelo falso, sem chave e sem custo. O do `BancoPostgres` e
   os da reindexação na troca de embeddings só rodam com `DATABASE_URL`. Os testes cobrem:
   - o grafo: ondas em paralelo e com dependência, aprovação que segura a onda seguinte, redação que falha ou
     inventa um valor, ação recusada, ação corrigida, ação repetida e a fila de modelos;
@@ -572,11 +575,11 @@ a role que o GitHub Actions assume para publicar (ver [Publicar pelo GitHub Acti
   - a trilha de auditoria: os eventos de uma ação proposta, corrigida, executada e revisada, a recusa, a resposta
     fixa que não vai ao juiz, a entrega pelo EventBridge (moto) e as duas Lambdas, com um juiz falso;
   - o rastreio: o span do especialista no worker é filho do span da API, do outro lado da fila;
-  - a infraestrutura, no template do `cdk synth` (26 testes): banco, ALB e Redis fora da internet, chaves só no
+  - a infraestrutura, no template do `cdk synth` (27 testes): banco, ALB e Redis fora da internet, chaves só no
     Secrets Manager, IAM do Bedrock, das filas, das tabelas e das Lambdas, CloudFront sem cache na API, escala e
     desligamento do worker, alarme da DLQ, o barramento e as regras da auditoria, o coletor do rastreio e a role do
     GitHub Actions. Sem o template, esses testes são pulados.
-- **Testes do front:** `cd web && npx ng test --watch=false` roda 33 testes no Vitest, com o `fetch` e o
+- **Testes do front:** `cd web && npx ng test --watch=false` roda 37 testes no Vitest, com o `fetch` e o
   `HttpClient` falsos:
   - o `postSse`: evento partido entre dois pedaços da rede, `\r\n`, várias linhas de `data` e o erro da API com
     a mensagem para o atendente (429, 422 e HTTP sem JSON);
@@ -586,8 +589,9 @@ a role que o GitHub Actions assume para publicar (ver [Publicar pelo GitHub Acti
   - o componente `Decisao`, pela tela: aprovar ou editar o rascunho, Ctrl+Enter, a fonte que não veio da base,
     recusar com ou sem motivo, a correção que manda só o campo que mudou, o campo apagado que trava a aprovação e,
     com várias ações, uma decisão por ação, na ordem;
-  - o `LoginService`: o visitante guardado no navegador, os cabeçalhos em todo pedido e o 401 que só avisa quem
-    entrou com o Google.
+  - o `LoginService`: o visitante guardado no navegador, os cabeçalhos em todo pedido, a ida ao Cognito com o
+    desafio do PKCE, a troca do código na volta (e a volta forjada, com outro `state`, que não troca), a saída
+    também do Cognito e o 401 que só avisa quem entrou.
 - **Lint:** `ruff check` e `ruff format --check` no Python, e `tsc` na infra.
 - **CI:** o GitHub Actions (`.github/workflows/ci.yml`) roda, a cada push, três jobs: lint e testes do Python, testes e
   build do front, e synth da infra seguido de `tests/test_infra.py`. O `make check` roda o mesmo na máquina. O deploy
@@ -666,20 +670,27 @@ O banco fictício e a base de normas ficam na memória do processo; as conversas
 
 ### Login com o Google (opcional)
 
-1. No Google Cloud Console, crie um ID do cliente OAuth do tipo "Aplicativo da Web", com `http://localhost:4200` e
-   `http://localhost` nas origens JavaScript autorizadas.
-2. Ponha o ID em `GOOGLE_CLIENT_ID` no `.env` e reinicie a API. Sem ele, o botão "Entrar" não aparece.
+O login passa pelo Cognito, então o pool precisa existir na AWS, mesmo para o front local:
+
+1. No Google Cloud Console, crie um ID do cliente OAuth do tipo "Aplicativo da Web". Ponha o ID em
+   `GOOGLE_CLIENT_ID` e o segredo em `GOOGLE_CLIENT_SECRET`, no `.env`.
+2. `make segredo` guarda o segredo no Secrets Manager e `make deploy-google` cria o pool (veja "Publicar na AWS").
+3. No OAuth Client do Google, em URIs de redirecionamento autorizados, cadastre o `RetornoDoGoogle` que o deploy
+   mostra.
+4. Copie `CognitoPool`, `CognitoCliente` e `CognitoDominio`, da saída do deploy, para `COGNITO_POOL_ID`,
+   `COGNITO_CLIENT_ID` e `COGNITO_DOMINIO` no `.env`, e reinicie a API. Sem eles, o botão "Entrar" não aparece.
 
 ### Publicar na AWS
 
 Pré-requisitos: AWS CLI v2 com `aws login`, Docker (o CDK constrói a imagem na máquina) e o bootstrap do CDK, uma
 vez por conta e Região (`cd infra && npx cdk bootstrap`).
 
-1. `make segredo` cria ou atualiza o segredo `copiloto/chaves` com a chave do Tavily do `.env`, sem mostrá-la.
-2. `make deploy` publica só com visitantes. `make deploy-google` publica com o login do Google, usando o
+1. `make segredo` cria ou atualiza o segredo `copiloto/chaves` com a chave do Tavily e o segredo do OAuth Client
+   do Google, do `.env`, sem mostrá-los.
+2. `make deploy` publica só com visitantes. `make deploy-google` publica com o login pelo Cognito, com o
    `GOOGLE_CLIENT_ID` do `.env`. A primeira vez leva uns 20 minutos, por causa do RDS e do CloudFront.
-3. O deploy mostra o `Endereco`, o `PainelUrl`, o `Barramento` e a `Trilha`. Com o login do Google, cadastre o
-   `Endereco` nas origens JavaScript autorizadas do OAuth Client.
+3. O deploy mostra o `Endereco`, o `PainelUrl`, o `Barramento` e a `Trilha`. Com o login, também o
+   `RetornoDoGoogle` (para o OAuth Client do Google) e o pool, o app e o domínio do Cognito (para o `.env`).
 
 Para ver a trilha de um atendimento (o ID está na URL da tela):
 
@@ -708,7 +719,8 @@ publicar a cada push, e só roda depois do CI passar.
    `main`: a role confia no ambiente, não na branch. Para pedir aprovação antes de cada deploy, marque Required
    reviewers.
 3. Em Settings > Secrets and variables > Actions, na aba Variables, crie `AWS_ROLE_ARN` com a `RoleDePublicacao`.
-   Para o login do Google, crie também `GOOGLE_CLIENT_ID`. Nenhum dos dois é segredo.
+   Para o login pelo Cognito, crie também `GOOGLE_CLIENT_ID`. Nenhum dos dois é segredo: o do Google fica no
+   Secrets Manager (`make segredo`), e o CloudFormation o lê no deploy.
 4. Em Actions > Deploy > Run workflow, publique.
 
 A role confere o `sub` do token no formato que o GitHub usa neste repositório, com os IDs do dono e do repositório
@@ -774,7 +786,7 @@ O projeto segue em andamento. O que já foi feito está marcado; o resto não te
 - [x] Teto diário de mensagens.
 - [x] Clientes por atendente: cada visitante tem a sua cópia dos clientes fictícios e vê só os que criou.
 - [x] Editar o nome e excluir os clientes criados; as cópias dos clientes de exemplo não mudam.
-- [ ] Login com o Cognito, com o Google federado.
+- [x] Login com o Cognito, com o Google federado: authorization code com PKCE no front, e o ID de antes mantido.
 
 **AWS e filas**
 - [x] Tudo no Bedrock primeiro: o Mistral Large 3 de reserva do Nova, escolhido pelo eval da triagem, e o Claude

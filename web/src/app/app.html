@@ -21,7 +21,7 @@
         {{ atendente.nome }}
       </span>
       <button type="button" (click)="login.sair()" [disabled]="atendimento.ocupado()">Sair</button>
-    } @else if (login.clientId()) {
+    } @else if (login.disponivel()) {
       <div class="entrar" (keydown.escape)="entrando.set(false)">
         <button
           type="button"
@@ -36,7 +36,7 @@
         @if (entrando()) {
           <div id="painel-entrar" class="painel-entrar">
             <p>Opcional. Com a conta Google, os seus atendimentos ficam com você em qualquer navegador.</p>
-            <div #botaoGoogle class="botao-google"></div>
+            <button type="button" class="botao-google" (click)="login.entrar()">Entrar com o Google</button>
           </div>
         }
       </div>

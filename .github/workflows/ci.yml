@@ -44,10 +44,11 @@ jobs:
             web/package-lock.json
             infra/package-lock.json
       - uses: astral-sh/setup-uv@v6
-      # o synth empacota o build do front; o pytest confere o template gerado
+      # o synth empacota o build do front; o pytest confere o template gerado. O client id é de exemplo: só para o
+      # template ter o login pelo Cognito, como o publicado
       - run: npm ci && npx ng build
         working-directory: web
-      - run: npm ci && npx tsc && npx cdk synth --quiet
+      - run: npm ci && npx tsc && npx cdk synth --quiet -c googleClientId=exemplo.apps.googleusercontent.com
         working-directory: infra
         env:
           CDK_DEFAULT_REGION: us-east-2

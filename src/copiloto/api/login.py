@@ -1,24 +1,22 @@
 """Quem é o atendente. O login é opcional: sem token, ele é um visitante, identificado por um ID aleatório que o
-front guarda no navegador; com a conta Google, ele tem os próprios atendimentos em qualquer navegador, sem senha
-guardada aqui.
+front guarda no navegador; com a conta Google, pelo Cognito, ele tem os próprios atendimentos em qualquer navegador,
+sem senha guardada aqui.
 
-O front recebe do Google um token de identidade (ID token, válido por 1 hora) e o manda em cada pedido. A API
-confere assinatura, emissor, validade e se o token foi emitido para este app. O `atendente_id` sai dele, nunca do
-corpo da requisição.
+O front leva o atendente à página de login do Cognito, que o manda ao Google (o Google federado). Na volta, troca o
+código pelos tokens e manda o de identidade (ID token, válido por 1 hora) em cada pedido. A API confere assinatura,
+emissor, validade, se o token foi emitido para o app do front e se é mesmo o de identidade. O `atendente_id` sai
+dele, nunca do corpo da requisição.
 """
 
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import lru_cache
 from typing import Any
 from uuid import UUID
 
-from google.auth import exceptions
-from google.auth.transport.requests import Request
-from google.oauth2 import id_token
+import jwt
 
 PREFIXO_GOOGLE = "google-"
+PREFIXO_COGNITO = "cognito-"
 
 
 @dataclass(frozen=True)
@@ -28,8 +26,8 @@ class Atendente:
 
     @property
     def anonimo(self) -> bool:
-        """Visitante ou demo: não entrou com o Google."""
-        return not self.id.startswith(PREFIXO_GOOGLE)
+        """Visitante ou demo: não entrou."""
+        return not self.id.startswith((PREFIXO_GOOGLE, PREFIXO_COGNITO))
 
 
 # sem token e sem ID de visitante (chamadas diretas à API, como pelo /docs): todos dividem este atendente
@@ -52,28 +50,43 @@ class TokenInvalido(Exception):
 
 
 @dataclass(frozen=True)
-class LoginGoogle:
-    client_id: str  # não é segredo: o front precisa dele para mostrar o botão do Google
+class LoginCognito:
+    # nenhum dos dois é segredo: o front precisa deles para levar o atendente à página de login
+    dominio: str  # https://<prefixo>.auth.<região>.amazoncognito.com
+    client_id: str  # o app do front, público (code com PKCE, sem segredo)
     verificar: Callable[[str], Atendente]
 
 
-def login_google(client_id: str) -> LoginGoogle:
-    pedido = Request()
-
-    @lru_cache(maxsize=256)
-    def conferir(token: str) -> dict[str, Any]:
-        # busca as chaves públicas do Google: o mesmo token chega em todo pedido, então confere uma vez só
-        return id_token.verify_oauth2_token(token, pedido, audience=client_id)
+def login_cognito(pool_id: str, client_id: str, dominio: str) -> LoginCognito:
+    regiao = pool_id.split("_")[0]  # o ID do pool começa pela Região: us-east-2_AbC123
+    emissor = f"https://cognito-idp.{regiao}.amazonaws.com/{pool_id}"
+    # as chaves públicas do pool, buscadas na primeira conferência e guardadas
+    chaves = jwt.PyJWKClient(f"{emissor}/.well-known/jwks.json")
 
     def verificar(token: str) -> Atendente:
         try:
-            dados = conferir(token)
-        except exceptions.TransportError:
-            raise  # Google fora do ar não é token inválido
-        except (ValueError, exceptions.GoogleAuthError) as erro:
+            chave = chaves.get_signing_key_from_jwt(token)
+            dados = jwt.decode(
+                token,
+                chave,
+                algorithms=["RS256"],
+                audience=client_id,
+                issuer=emissor,
+                options={"require": ["exp", "iat", "sub", "token_use"]},
+            )
+        except jwt.PyJWKClientConnectionError:
+            raise  # Cognito fora do ar não é token inválido
+        except (jwt.InvalidTokenError, jwt.PyJWKClientError) as erro:
             raise TokenInvalido from erro
-        if dados["exp"] < time.time():  # o cache guarda o token conferido, mas não sabe que ele venceu depois
+        if dados["token_use"] != "id":  # o de acesso também é assinado pelo pool, mas não diz quem é o atendente
             raise TokenInvalido
-        return Atendente(id=f"{PREFIXO_GOOGLE}{dados['sub']}", nome=dados.get("name") or dados.get("email", ""))
+        return Atendente(id=_id(dados), nome=dados.get("name") or dados.get("email", ""))
 
-    return LoginGoogle(client_id, verificar)
+    return LoginCognito(dominio, client_id, verificar)
+
+
+def _id(dados: dict[str, Any]) -> str:
+    """Quem entra pelo Google fica com o ID do Google, o mesmo de antes do Cognito: os clientes e atendimentos dele
+    continuam dele. O `sub` do Cognito só para quem entrar de outro jeito."""
+    google = next((i["userId"] for i in dados.get("identities", []) if i.get("providerName") == "Google"), None)
+    return f"{PREFIXO_GOOGLE}{google}" if google else f"{PREFIXO_COGNITO}{dados['sub']}"

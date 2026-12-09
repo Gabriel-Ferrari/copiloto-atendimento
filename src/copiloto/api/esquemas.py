@@ -23,8 +23,13 @@ class NovoCliente(NomeDoCliente):
     segmento: str = Field(max_length=40)
 
 
+class Cognito(BaseModel):
+    dominio: str
+    client_id: str
+
+
 class ComoEntrar(BaseModel):
-    google_client_id: str | None  # None: a API roda sem login
+    cognito: Cognito | None  # None: a API roda sem login
 
 
 class NovoAtendimento(BaseModel):

@@ -420,3 +420,20 @@ def test_github_so_assume_as_roles_do_bootstrap_do_cdk(github):
     roles = re.findall(r"role/cdk-hnb659fds-([a-z-]+)-role-", json.dumps(declaracao["Resource"]))
     assert len(declaracao["Resource"]) == 4
     assert roles == ["deploy", "file-publishing", "image-publishing", "lookup"]
+
+
+def test_login_pelo_cognito_so_com_o_google_e_sem_segredo_no_template(recursos):
+    [pool] = do_tipo(recursos, "AWS::Cognito::UserPool")
+    assert pool["AdminCreateUserConfig"]["AllowAdminCreateUserOnly"] is True  # ninguém cria conta: só pelo Google
+    [google] = do_tipo(recursos, "AWS::Cognito::UserPoolIdentityProvider")
+    assert google["ProviderName"] == "Google"
+    # referência dinâmica: o CloudFormation lê o segredo no deploy, e o valor nunca entra no template
+    assert google["ProviderDetails"]["client_secret"].startswith("{{resolve:secretsmanager:copiloto/chaves:")
+    [cliente] = do_tipo(recursos, "AWS::Cognito::UserPoolClient")
+    assert cliente["GenerateSecret"] is False  # o front é público: PKCE, sem segredo
+    assert cliente["AllowedOAuthFlows"] == ["code"] and cliente["SupportedIdentityProviders"] == ["Google"]
+    assert not any("PASSWORD" in f for f in cliente.get("ExplicitAuthFlows", []))  # nada de usuário e senha
+    retornos = json.dumps(cliente["CallbackURLs"])
+    assert "http://localhost:4200/" in retornos and "DomainName" in retornos  # o local e o CloudFront
+    assert set(ambiente(recursos)) >= {"COGNITO_POOL_ID", "COGNITO_CLIENT_ID", "COGNITO_DOMINIO"}
+    assert "GOOGLE_CLIENT_ID" not in ambiente(recursos)  # a API confere o token do Cognito, não o do Google

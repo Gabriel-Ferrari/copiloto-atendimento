@@ -44,7 +44,7 @@ def _atendente(
     x_visitante: Annotated[str | None, Header(description="ID aleatório do navegador, para quem não entrou")] = None,
 ) -> Atendente:
     """Sem token, o visitante deste navegador (ou o demo, sem ID). Síncrona de propósito: a primeira conferência de um
-    token busca as chaves do Google, e o FastAPI roda dependências síncronas fora do laço de eventos."""
+    token busca as chaves do Cognito, e o FastAPI roda dependências síncronas fora do laço de eventos."""
     if deps.login is None or credenciais is None:
         return visitante(x_visitante) or ATENDENTE_DEMO
     try:
@@ -166,7 +166,8 @@ async def saude() -> dict[str, str]:
 
 @publicas.get("/login")
 async def como_entrar(deps: Deps) -> e.ComoEntrar:
-    return e.ComoEntrar(google_client_id=deps.login.client_id if deps.login else None)
+    login = deps.login
+    return e.ComoEntrar(cognito=e.Cognito(dominio=login.dominio, client_id=login.client_id) if login else None)
 
 
 @rotas.get("/eu")

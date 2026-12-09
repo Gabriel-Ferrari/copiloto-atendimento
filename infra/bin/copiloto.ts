@@ -5,8 +5,8 @@ import { GithubStack } from '../lib/github';
 
 const app = new cdk.App();
 
-// Opcional: sem ele, só visitantes. Não é segredo (o front mostra o botão do Google com ele), mas é da conta de
-// quem publica: vem na linha de comando, não no código.
+// Opcional: sem ele, só visitantes. Com ele, o login pelo Cognito, com o Google federado. O ID não é segredo, mas é
+// da conta de quem publica: vem na linha de comando, não no código. O segredo do client fica no Secrets Manager.
 const googleClientId: string | undefined = app.node.tryGetContext('googleClientId');
 
 // Conta e Região vêm do perfil do AWS CLI (CDK_DEFAULT_*), não do código.

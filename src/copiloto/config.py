@@ -27,7 +27,10 @@ class Configuracoes(BaseSettings):
     modelo_embeddings: str = "amazon.titan-embed-text-v2:0"
     dimensoes_embeddings: int = 1024
     database_url: str | None = None
-    google_client_id: str | None = None  # sem ele, a API roda sem login
+    # o login pelo Cognito, com o Google federado (infra/lib/login.ts); sem os três, a API roda sem login
+    cognito_pool_id: str | None = None
+    cognito_client_id: str | None = None  # o app do front: público, não é segredo
+    cognito_dominio: str | None = None  # https://<prefixo>.auth.<região>.amazoncognito.com
     # mensagens por dia, no horário de Brasília; vazio é sem teto (o uso local). Na AWS, o link público tem teto.
     teto_diario_visitantes: int | None = None  # todos os visitantes juntos
     teto_diario_por_atendente: int | None = None  # cada visitante ou conta Google
