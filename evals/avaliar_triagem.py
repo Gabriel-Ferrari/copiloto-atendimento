@@ -1,6 +1,8 @@
 """Avalia a triagem contra um conjunto de referência (evals/triagem.jsonl), com o modelo de verdade.
 
-Confere os assuntos e, nos casos com mais de um, quem espera quem ("espera"; sem ela, ninguém espera).
+Confere os assuntos e, nos casos com mais de um, quem espera quem ("espera"; sem ela, ninguém espera). Os casos com
+"historico" são conversas de vários turnos: a triagem recebe as mensagens anteriores do cliente e do atendente, como
+no atendimento, e só acerta se levar a conversa em conta ("sim", "e do Pix?").
 Rode antes e depois de mexer no prompt, nas descrições dos especialistas ou nas regras:
     uv run python evals/avaliar_triagem.py
 """
@@ -10,7 +12,7 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 from langchain_core.rate_limiters import InMemoryRateLimiter
 from langgraph.store.memory import InMemoryStore
 
@@ -23,6 +25,12 @@ from copiloto.ferramentas.conexao import ferramentas_diretas
 from copiloto.memoria.registro import RegistroNoStore
 
 CASOS = Path(__file__).with_name("triagem.jsonl")
+PAPEIS = {"cliente": HumanMessage, "atendente": AIMessage}  # no grafo, a resposta enviada vira uma AIMessage
+
+
+def conversa(caso: dict) -> list[AnyMessage]:
+    """As mensagens anteriores do caso, em ordem, e a última mensagem do cliente."""
+    return [PAPEIS[papel](texto) for papel, texto in caso.get("historico", [])] + [HumanMessage(caso["texto"])]
 
 
 async def main() -> None:
@@ -36,7 +44,7 @@ async def main() -> None:
     triagem = Triagem(modelo, especialistas)
 
     casos = [json.loads(linha) for linha in CASOS.read_text(encoding="utf-8").splitlines() if linha.strip()]
-    decisoes = await asyncio.gather(*(triagem.decidir([HumanMessage(c["texto"])]) for c in casos))
+    decisoes = await asyncio.gather(*(triagem.decidir(conversa(c)) for c in casos))
 
     total, certos = Counter(), Counter()
     dependencias = []  # com mais de um assunto: acertou também quem espera quem (sem "espera", ninguém espera)
@@ -48,7 +56,8 @@ async def main() -> None:
         total[grupo] += 1
         certos[grupo] += ok
         marca = "ok  " if ok else "ERRO"
-        linha = f"{marca} [{decisao.por:6}] {'+'.join(esperado):14} -> {'+'.join(decisao.destinos):14} {caso['texto']}"
+        antes = f"(depois de: {caso['historico'][-1][1][:50]}) " if caso.get("historico") else ""
+        linha = f"{marca} [{decisao.por:6}] {'+'.join(esperado):14} -> {'+'.join(decisao.destinos):14} {antes}{caso['texto']}"
         if len(esperado) > 1:
             dependencias.append(decisao.espera == caso.get("espera", {}))
             linha += f"\n     espera {caso.get('espera', {})} -> {decisao.espera}{'' if dependencias[-1] else '  ERRO'}"

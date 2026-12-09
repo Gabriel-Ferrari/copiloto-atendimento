@@ -331,10 +331,13 @@ AWS (marcado no código).
 
 ### Avaliação
 
-- **Triagem:** `evals/avaliar_triagem.py` roda o modelo de verdade contra 43 casos de referência em
-  `evals/triagem.jsonl`. Eles se dividem em seis grupos: base (16), curta (8), digitação (6), ambígua (5), vários
-  assuntos (4) e dependência (4). Sete casos têm mais de um assunto, e neles o eval confere também quem espera quem.
-  O último resultado, com o Nova 2 Lite, foi 39/43 nas categorias e 6/7 nas dependências.
+- **Triagem:** `evals/avaliar_triagem.py` roda o modelo de verdade contra 58 casos de referência em
+  `evals/triagem.jsonl`. Eles se dividem em sete grupos: base (16), curta (8), digitação (6), ambígua (5), vários
+  assuntos (5), dependência (6) e vários turnos (12). Dez casos têm mais de um assunto, e neles o eval confere também
+  quem espera quem. Os de vários turnos trazem as mensagens anteriores do cliente e do atendente, e só acertam se a
+  triagem levar a conversa em conta: "sim" depois de uma pergunta sobre o cartão, "e do Pix?" depois do limite do
+  cartão, um pedido de senha no meio de outro assunto. O último resultado, com o Nova 2 Lite, foi 53/58 nas
+  categorias (11/12 nos vários turnos) e 9/10 nas dependências.
 - **Respostas (LLM-as-judge):** `evals/avaliar_respostas.py` lê as revisões guardadas no Postgres. Cada uma tem a
   pergunta, a sugestão, o que os especialistas consultaram e o que o atendente fez. Um juiz de outra família que o
   modelo principal (por padrão o Gemini 4 Hydrogen) responde a critérios de sim ou não:
@@ -598,7 +601,7 @@ O projeto segue em andamento. O que já foi feito está marcado; o resto não te
 - [x] Correções a partir das conversas reais da demo: o Pix é achado pelo valor, pela data e pelo destinatário (o
       copiloto não pede o id ao cliente), engano vai para a devolução voluntária e golpe para o MED, alerta de ação
       prometida que não rodou e texto sem negrito.
-- [ ] Conversas de vários turnos no eval.
+- [x] Conversas de vários turnos no eval da triagem.
 - [x] Critérios de tom no juiz: uma voz só, pedido de dado que o banco não pede, jargão, acolhimento e próximo passo,
       com casos rotulados para calibrar o juiz. O markdown já sai no guardrail.
 - [ ] Testes do front (Vitest) para `sse.ts` e `AtendimentoService`.
