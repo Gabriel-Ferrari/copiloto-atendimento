@@ -2,7 +2,7 @@
 
 from dataclasses import asdict
 
-from langgraph.config import get_config
+from langgraph.config import get_config, get_stream_writer
 from langgraph.runtime import Runtime
 from langgraph.types import interrupt
 
@@ -23,9 +23,12 @@ def no_especialista_remoto(assunto: str, transporte: Transporte):
             "contexto": asdict(runtime.context),
             "pedido": pedido_para_json(pedido),
         }
+        # os passos, o rascunho e o consumo do agente no worker chegam antes da resposta: vão para o stream do grafo,
+        # e a API os trata como os do subgrafo no modo local
+        escrever = get_stream_writer()
         passo, decisoes = 0, None
         while True:
-            resposta = await transporte.pedir({**corpo, "passo": passo, "decisoes": decisoes})
+            resposta = await transporte.pedir({**corpo, "passo": passo, "decisoes": decisoes}, escrever)
             if "pausa" not in resposta:
                 return {"partes": {assunto: resposta["parte"]}}
             # a pausa do agente vira pausa do grafo, no formato do HumanInTheLoopMiddleware que a API já entende. Ao

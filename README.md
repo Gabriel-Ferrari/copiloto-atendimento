@@ -68,7 +68,7 @@ O caminho de uma mensagem:
 3. O **despachar** manda os assuntos em ondas, com `Send`. Os independentes rodam em paralelo. O dependente roda na
    onda seguinte, com a resposta do anterior no pedido.
 4. Cada **especialista** (cartões, Pix, conta) é um agente do `create_agent`, com as próprias ferramentas. Ele lê a
-   memória do cliente, consulta o banco e a base de normas, e pausa antes de uma ação sensível.
+   memória do cliente, consulta o banco pelo servidor MCP e a base de normas, e pausa antes de uma ação sensível.
 5. O **juntar** redige uma resposta só, numa voz só, e roda os guardrails no texto final.
 6. A **revisão** pausa o grafo (`interrupt`) até o atendente decidir.
 
@@ -269,6 +269,10 @@ apaga a mensagem.
   agente (se o worker caiu antes de guardar). Uma mensagem repetida não chama o modelo de novo.
 - **Aprovação entre processos:** a pausa do agente no worker vira pausa do grafo, no mesmo formato do
   `HumanInTheLoopMiddleware`. A API e o front não mudam.
+- **Passos ao vivo e consumo:** enquanto o agente roda, o worker publica no mesmo canal as ferramentas, os resultados,
+  os pedaços do rascunho e, no fim, os tokens gastos. O nó repassa tudo ao stream do grafo (`get_stream_writer`), e
+  o painel mostra os passos como no modo local; os tokens entram no consumo do atendimento. Esses avisos não ficam
+  guardados: o pedido repetido recebe só a resposta, sem passo nem consumo em dobro.
 
 **Por quê.** Os especialistas escalam separados da API, pela profundidade das filas. Um pedido que falha três vezes
 vai para a DLQ, com alarme, em vez de sumir.
@@ -312,10 +316,29 @@ AWS (marcado no código).
 **Trade-off.** Os evals chamam o modelo de verdade, então ficam fora do CI. A concordância do juiz com o atendente é
 um sinal aproximado: uma edição pode ser só de tom.
 
+### Ferramentas do banco num servidor MCP
+
+**O quê.** As 10 ferramentas do banco (cartões, Pix e conta) ficam num servidor MCP (`FastMCP`), em
+`ferramentas/servidor.py`. Os especialistas recebem as ferramentas pelo protocolo, com o `langchain-mcp-adapters`. Na
+API e no worker, o servidor roda no mesmo processo, com transporte em memória. Com `MCP_URL`, os agentes falam com ele
+por HTTP, num processo separado. O mesmo servidor atende o MCP Inspector ou outro cliente MCP.
+
+No servidor, cada ferramenta recebe o `cliente_id`. Do lado do agente, `com_cliente_da_sessao` tira o campo do esquema
+que o modelo vê e põe em toda chamada o cliente da sessão (`runtime.context`). Se o modelo mandar um `cliente_id`, vale
+o da sessão (há teste para isso).
+
+**Por quê.** O MCP é a fronteira entre o agente e o sistema do banco. Trocar o transporte (memória, stdio, HTTP) não
+muda o agente, e outro cliente MCP usa as mesmas ferramentas, com as mesmas descrições.
+
+**Trade-off.** O servidor confia no `cliente_id` que recebe, por isso escuta só em 127.0.0.1. Exposto numa rede, o
+cliente viria de um token autenticado, nunca de um argumento. Os testes montam as mesmas funções sem o protocolo
+(`ferramentas_diretas`), e um teste à parte passa pelo MCP de ponta a ponta.
+
 ### Outras decisões
 
 - **O cliente vem do contexto, não do modelo.** O `Contexto` (cliente e atendente) entra pelo `context_schema` do
-  LangGraph, e as ferramentas leem `runtime.context`. Um texto malicioso não faz o agente consultar outra pessoa.
+  LangGraph, e a conexão com o servidor MCP põe o cliente de `runtime.context` em toda chamada. Um texto malicioso
+  não faz o agente consultar outra pessoa.
 - **Filtro exato para decidir, significado para lembrar.** A busca semântica sempre devolve algo parecido e serviria
   mal para responder "já fiz isso?".
 - **Uma raiz de composição.** Só `dependencias.py` escolhe as implementações concretas. O banco é um `Protocol`, e
@@ -434,6 +457,28 @@ make front                            # em outro terminal
 Use o Postgres (`DATABASE_URL`): sem ele, a API e o worker não dividem o banco fictício nem as pausas. As filas do
 emulador ficam em http://localhost:5000/moto-api/. O `make parar` para o Postgres, o moto e o Redis.
 
+### Servidor MCP do banco (opcional)
+
+```bash
+npx @modelcontextprotocol/inspector uv run copiloto-mcp   # o MCP Inspector, pelo stdio
+uv run copiloto-mcp --http                               # HTTP em http://127.0.0.1:8001/mcp
+MCP_URL=http://127.0.0.1:8001/mcp make api               # a API usa o servidor de fora, em outro terminal
+```
+
+Sem `MCP_URL`, a API e o worker rodam o servidor no próprio processo. Com o servidor de fora, use o Postgres
+(`DATABASE_URL`): sem ele, cada processo tem o seu banco fictício em memória.
+
+### LangGraph Studio (opcional)
+
+```bash
+make studio   # langgraph dev na porta 2024
+```
+
+Abra https://smith.langchain.com/studio/?baseUrl=http://127.0.0.1:2024 (pede login gratuito no LangSmith). No campo
+de contexto do assistente, informe o cliente: `{"cliente_id": "c-001", "atendente_id": "studio"}`. O Studio mostra o
+grafo, o estado de cada nó, a pausa da revisão e a das ações sensíveis, e deixa voltar a um ponto e rodar de novo dali.
+O banco fictício e a base de normas ficam na memória do processo; as conversas e as pausas, no checkpointer do Studio.
+
 ### Login com o Google (opcional)
 
 1. No Google Cloud Console, crie um ID do cliente OAuth do tipo "Aplicativo da Web", com `http://localhost:4200` e
@@ -460,8 +505,6 @@ worker, e os especialistas rodam dentro da API.
 
 - **Visitante sem login:** o ID do visitante fica no navegador. Quem souber esse ID vê os atendimentos e os
   clientes dele, como num link secreto; os dados são fictícios.
-- **Painel no modo com filas:** a demo mostra a triagem e o fim de cada assunto, mas não as ferramentas que o worker
-  chamou. Os tokens gastos no worker não entram no consumo do atendimento.
 - **Worker:** o nó desiste depois de 120 s sem retentativa. No desligamento, o worker não drena o que já pegou, e o
   pedido volta pela fila. Uma mensagem acima de 256 KB, o limite do SNS, pediria o padrão claim-check.
 - **Concorrência:** o teto diário e o registro de ações leem e gravam sem atomicidade.
@@ -480,10 +523,11 @@ O projeto segue em andamento. O que já foi feito está marcado; o resto não te
 - [x] Cada ação decidida separadamente, inclusive com `edit`: o atendente corrige os argumentos antes de a ação rodar.
 - [x] Streaming da sugestão enquanto o modelo escreve.
 - [x] Memória que consolida fatos repetidos ou contraditórios, e o atendente pode apagar um fato (LGPD).
-- [ ] Ferramentas do banco como servidor MCP (`langchain-mcp-adapters`).
-- [ ] Passos ao vivo dos especialistas remotos no painel (`get_stream_writer`) e o consumo dos workers no total do
+- [x] Ferramentas do banco num servidor MCP (`FastMCP` e `langchain-mcp-adapters`), com o cliente da sessão
+      injetado em toda chamada.
+- [x] Passos ao vivo dos especialistas remotos no painel (`get_stream_writer`) e o consumo dos workers no total do
       atendimento.
-- [ ] Depurar o grafo no LangGraph Studio (`langgraph.json` + `langgraph dev`).
+- [x] Depurar o grafo no LangGraph Studio (`langgraph.json` + `make studio`).
 
 **Qualidade e segurança da resposta**
 - [x] Alertas para fonte que não veio da base, prazo ou valor sem fonte e pedido de senha ou código.
@@ -525,7 +569,7 @@ src/copiloto/
   agentes/          prompts, triagem, especialistas (create_agent + middlewares) e a fila de modelos
   api/              FastAPI: rotas, esquemas, eventos SSE, login e teto diário
   dados/            banco fictício (JSON, em memória ou no Postgres) e as normas em Markdown
-  ferramentas/      ferramentas de cartões, Pix e conta
+  ferramentas/      ferramentas de cartões, Pix e conta; o servidor MCP e a conexão dos agentes
   fila/             transporte (SNS, SQS e Redis), nó remoto e worker
   grafo/            estado, nós e montagem do StateGraph
   memoria/          checkpointer e store, fatos do cliente, conhecimento e registro de ações
@@ -534,12 +578,14 @@ src/copiloto/
   dependencias.py   raiz de composição
   dominio.py        modelos, Contexto da sessão e o contrato Banco
   guardrails.py     máscara de CPF e cartão e os alertas da revisão
+  studio.py         o grafo para o LangGraph Studio
 web/                front Angular 22 (signals, zoneless, OnPush), SSE por fetch
 infra/              CDK em TypeScript: a stack Copiloto
 evals/              eval da triagem e LLM-as-judge
 tests/              pytest: grafo, API, filas emuladas e o template da infra
 docs/               grafo.md, filas.md e a imagem da tela
 Makefile            atalhos (make help)
+langgraph.json      configuração do langgraph dev (Studio)
 docker-compose.yml  Postgres com pgvector; moto e Redis no perfil filas
 Dockerfile          imagem da API e do worker
 ```

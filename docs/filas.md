@@ -128,16 +128,17 @@ ESPECIALISTAS_REMOTOS=true make api
 Para ver as filas no emulador, abra `http://localhost:5000/moto-api/`. Os testes (`tests/test_fila.py`) usam o
 `mock_aws` do moto e o fakeredis, sem rede nem Docker.
 
-### Passos ao vivo (não ligado)
+### Passos ao vivo e consumo
 
-No modo remoto, o front não vê as ferramentas nem o rascunho de cada especialista: o passo `sugestao` chega quando a
-parte fica pronta. Para ligar:
+Enquanto o agente roda, o worker publica no canal da correlação os mesmos eventos que o subgrafo gera no modo local:
+`{"passo": {...}}` (ferramenta e resultado), `{"texto": {...}}` (pedaço do rascunho) e, no fim, `{"consumo": {modelo:
+uso}}`. Só depois vem a `parte` ou a `pausa`.
 
-1. No worker, troque o `ainvoke` do `AgenteNaConversa` por `astream(..., stream_mode="updates")` e publique cada
-   chamada e resultado de ferramenta no canal da correlação, como `{"passo": {...}}`.
-2. No nó, repasse cada `passo` com `langgraph.config.get_stream_writer()` e continue esperando a `parte` ou a
-   `pausa`.
-3. No `eventos.py`, acrescente `"custom"` ao `stream_mode` e traduza esses eventos no mesmo `passo` de hoje.
+- O nó repassa cada aviso com `langgraph.config.get_stream_writer()` e continua esperando a resposta.
+- O `eventos.py` lê o modo `custom`: passo e texto viram o mesmo evento SSE de hoje, e o consumo entra no total do
+  atendimento. O front não muda.
+- Os avisos só são publicados, nunca guardados. A pausa que volta do Redis na retomada, a resposta do store e a do
+  checkpointer chegam sem avisos: nada se repete no painel nem no consumo.
 
 ## Limitações
 
@@ -145,7 +146,8 @@ parte fica pronta. Para ligar:
   a API e os workers dividem: o cliente criado na tela existe no worker, e o cartão bloqueado pelo worker aparece
   bloqueado na API. Sem `DATABASE_URL`, cada processo tem o seu `BancoEmMemoria`, e o cliente criado na tela não
   existe no worker (o pedido falha 3 vezes e vai para a DLQ).
-- **Consumo:** os tokens gastos no worker não entram no consumo do atendimento que a API mostra.
+- **Consumo de quem desistiu:** os tokens que o worker gasta depois de o nó desistir (120 s) não entram no
+  consumo do atendimento: ninguém está ouvindo o canal.
 - **Sem `DATABASE_URL`:** o checkpointer e o store do worker ficam em memória. Uma pausa some se o worker
   reiniciar, e a memória do cliente fica separada da memória da API.
 - **Sem retentativa no nó:** quando o worker não responde a tempo, o nó falha com `TimeoutError`. Como é um

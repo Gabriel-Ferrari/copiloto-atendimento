@@ -29,6 +29,8 @@ class Configuracoes(BaseSettings):
     # Especialistas em workers atrás de filas: o pedido vai pelo SNS para a fila SQS do assunto e a resposta volta pelo
     # Redis. Desligado, rodam no processo do grafo. Os padrões são os do docker compose (`make filas`).
     especialistas_remotos: bool = False
+    # o servidor MCP do banco em outro processo (`copiloto-mcp --http`); vazio, ele roda dentro da API e do worker
+    mcp_url: str | None = None
     redis_url: str = "redis://localhost:6379/0"
     # o ElastiCache Serverless só aceita cliente que fala o protocolo de cluster; o Redis do docker compose, não
     redis_cluster: bool = False

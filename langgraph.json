@@ -1,0 +1,8 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "copiloto": "./src/copiloto/studio.py:grafo"
+  },
+  "env": ".env",
+  "python_version": "3.12"
+}

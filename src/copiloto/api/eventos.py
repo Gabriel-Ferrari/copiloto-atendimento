@@ -12,6 +12,7 @@ from typing import Any
 from fastapi.sse import ServerSentEvent
 from langchain_core.callbacks import UsageMetadataCallbackHandler
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
+from langchain_core.messages.ai import UsageMetadata, add_usage
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import StateSnapshot
 
@@ -67,6 +68,7 @@ async def executar(
     grafo: CompiledStateGraph, entrada: Any, contexto: Contexto, atendimento_id: str
 ) -> AsyncIterator[ServerSentEvent]:
     uso = UsageMetadataCallbackHandler()  # herdado por todas as chamadas ao modelo, inclusive nos subgrafos
+    remoto: dict[str, UsageMetadata] = {}  # o dos workers no modo com filas, que os callbacks daqui não veem
     config = {
         **config_do(atendimento_id),
         "callbacks": [uso],
@@ -76,14 +78,21 @@ async def executar(
     }
     try:
         async for caminho, modo, dados in grafo.astream(
-            entrada, config, context=contexto, stream_mode=["updates", "messages"], subgraphs=True
+            entrada, config, context=contexto, stream_mode=["updates", "messages", "custom"], subgraphs=True
         ):
+            if modo == "custom":  # do worker de um especialista remoto (fila/no.py), já no formato destes eventos
+                for evento, d in dados.items():
+                    if evento == "consumo":
+                        remoto = _juntar_uso(remoto, d)
+                    else:
+                        yield ServerSentEvent(data=d, event=evento)
+                continue
             if modo == "messages":
-                if pedaco := _pedaco_do_rascunho(caminho, *dados):
+                if pedaco := pedaco_do_rascunho(caminho, *dados):
                     yield pedaco
                 continue
             for no, atualizacao in dados.items():
-                for evento in _traduzir(caminho, no, atualizacao):
+                for evento in traduzir(caminho, no, atualizacao):
                     yield evento
         if pendente := pendencia(await grafo.aget_state(config)):
             yield ServerSentEvent(data=pendente, event="pendente")
@@ -92,9 +101,9 @@ async def executar(
         yield ServerSentEvent(
             data={"mensagem": "O copiloto falhou nesta etapa. Tente de novo em instantes."}, event="erro"
         )
-    if uso.usage_metadata:  # também quando falhou: o que foi gasto conta
+    if gasto := _juntar_uso(uso.usage_metadata, remoto):  # também quando falhou: o que foi gasto conta
         try:
-            consumo = await somar_consumo(grafo.store, atendimento_id, uso.usage_metadata)
+            consumo = await somar_consumo(grafo.store, atendimento_id, gasto)
             log.info("Consumo do atendimento %s: %s", atendimento_id, consumo)
             yield ServerSentEvent(data=consumo, event="consumo")
         except Exception:
@@ -102,9 +111,11 @@ async def executar(
     yield ServerSentEvent(data={}, event="fim")
 
 
-def _pedaco_do_rascunho(
-    caminho: tuple[str, ...], mensagem: BaseMessage, meta: dict[str, Any]
-) -> ServerSentEvent | None:
+def _juntar_uso(a: dict[str, UsageMetadata], b: dict[str, UsageMetadata]) -> dict[str, UsageMetadata]:
+    return {modelo: add_usage(a.get(modelo), b.get(modelo)) for modelo in a | b}
+
+
+def pedaco_do_rascunho(caminho: tuple[str, ...], mensagem: BaseMessage, meta: dict[str, Any]) -> ServerSentEvent | None:
     """Texto que o agente de um especialista (ou a redação, no `juntar`) está escrevendo. A triagem e a consolidação
     da memória também chamam o modelo, mas fora desses nós. Texto antes de uma chamada de ferramenta também chega
     aqui; o front o descarta quando chega o passo `ferramenta`."""
@@ -117,7 +128,7 @@ def _pedaco_do_rascunho(
     return ServerSentEvent(data={"especialista": caminho[0].split(":")[0], "texto": texto}, event="texto")
 
 
-def _traduzir(caminho: tuple[str, ...], no: str, dados: Any) -> Iterator[ServerSentEvent]:
+def traduzir(caminho: tuple[str, ...], no: str, dados: Any) -> Iterator[ServerSentEvent]:
     if not isinstance(dados, dict):
         return
     if caminho:  # dentro do agente de um especialista; em paralelo, cada passo diz de qual

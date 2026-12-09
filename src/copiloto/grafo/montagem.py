@@ -10,7 +10,7 @@ Cada especialista é um agente com as próprias ferramentas; ações sensíveis 
 atendente aprovar. Toda resposta passa pela revisão do atendente antes de chegar ao cliente.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
@@ -23,6 +23,7 @@ from langgraph.types import RetryPolicy
 from copiloto.agentes.especialistas import Especialista, criar_agente, especialistas_do_banco
 from copiloto.agentes.triagem import Triagem
 from copiloto.dominio import Banco, Contexto
+from copiloto.ferramentas.conexao import ferramentas_diretas
 from copiloto.fila.no import no_especialista_remoto
 from copiloto.fila.transporte import Transporte
 from copiloto.grafo.estado import Estado
@@ -52,9 +53,12 @@ def montar_grafo(
     checkpointer: BaseCheckpointSaver | None = None,
     busca_web: BaseTool | None = None,
     especialistas: Sequence[Especialista] | None = None,
+    # as do servidor MCP (API e worker); sem elas, as mesmas funções sem o protocolo, para testes
+    ferramentas: Mapping[str, BaseTool] | None = None,
     transporte: Transporte | None = None,
 ) -> CompiledStateGraph:
-    especialistas = especialistas or especialistas_do_banco(banco, RegistroDeAcoes(store))
+    ferramentas = ferramentas or ferramentas_diretas(banco, RegistroDeAcoes(store))
+    especialistas = especialistas or especialistas_do_banco(ferramentas, banco)
     comuns = [
         ferramenta_conhecimento(store),
         ferramenta_lembrar(store, consolidador(modelo, reservas)),

@@ -16,7 +16,9 @@ from langgraph.types import Command
 from moto import mock_aws
 
 from copiloto.agentes.especialistas import criar_agente, especialistas_do_banco
-from copiloto.api.eventos import pendencia, retomada
+from copiloto.api.eventos import executar, pendencia, retomada
+from copiloto.consumo import consumo_do_atendimento
+from copiloto.ferramentas.conexao import ferramentas_diretas
 from copiloto.fila.no import no_especialista_remoto
 from copiloto.fila.transporte import Transporte, criar_filas, pedido_para_json
 from copiloto.fila.worker import RESPOSTAS, Worker
@@ -46,7 +48,7 @@ def filas(transporte) -> dict[str, str]:
 @pytest.fixture
 def worker(transporte, store, banco):
     def _worker(*respostas: AIMessage) -> Worker:
-        especialistas = especialistas_do_banco(banco, RegistroDeAcoes(store))
+        especialistas = especialistas_do_banco(ferramentas_diretas(banco, RegistroDeAcoes(store)), banco)
         saver = InMemorySaver()
         agentes = {e.nome: criar_agente(modelo(respostas), e, [], store, checkpointer=saver) for e in especialistas}
         return Worker(transporte, agentes, banco, store, espera_fila=1)
@@ -156,3 +158,77 @@ async def test_grafo_com_especialistas_remotos_pausa_e_retoma(
     assert pausa.value["sugestao"] == "Ana, bloqueei o cartão e abri a contestação da compra."
     assert registro.buscar("c-001", "bloqueio", "4821") is not None
     assert registro.buscar("c-001", "contestacao", "t-1002") is not None
+
+
+def com_uso(mensagem: AIMessage) -> AIMessage:
+    """Com uso e modelo, para a chamada entrar no consumo."""
+    mensagem.usage_metadata = {"input_tokens": 1000, "output_tokens": 100, "total_tokens": 1100}
+    mensagem.response_metadata = {"model_name": "gemini-3.5-flash-lite"}
+    return mensagem
+
+
+async def eventos(grafo, entrada, contexto, atendimento_id: str) -> list[tuple[str, dict]]:
+    return [(e.event, e.data) async for e in executar(grafo, entrada, contexto, atendimento_id)]
+
+
+def grafo_remoto(transporte, banco, store, monkeypatch):
+    monkeypatch.setattr(montagem, "no_especialista", lambda assunto, *_: no_especialista_remoto(assunto, transporte))
+    return montagem.montar_grafo(modelo=modelo(), banco=banco, store=store, checkpointer=InMemorySaver())
+
+
+async def test_painel_e_consumo_do_remoto_iguais_aos_do_local(
+    transporte, filas, worker, montar, store, banco, ana, monkeypatch
+):
+    def roteiro():  # só leitura: as duas execuções veem o mesmo banco
+        return [com_uso(chamada("listar_cartoes")), com_uso(AIMessage("Ana, seus cartões estão ativos."))]
+
+    entrada = {"messages": [HumanMessage("Perdi meu cartão")]}
+    local = await eventos(montar(roteiro()), entrada, ana, "local")
+    grafo = grafo_remoto(transporte, banco, store, monkeypatch)
+    async with rodando(worker(*roteiro()), filas):
+        remoto = await eventos(grafo, entrada, ana, "remoto")
+
+    assert remoto == local
+    assert [d["etapa"] for e, d in remoto if e == "passo"] == ["triagem", "ferramenta", "resultado", "sugestao"]
+    assert "".join(d["texto"] for e, d in remoto if e == "texto") == "Ana, seus cartões estão ativos."
+    assert dict(remoto)["consumo"]["tokens_entrada"] == 2000  # as duas chamadas do worker
+
+
+async def test_retomada_no_remoto_nao_repete_passo_nem_consumo(
+    transporte, filas, worker, store, banco, ana, monkeypatch
+):
+    grafo = grafo_remoto(transporte, banco, store, monkeypatch)
+    w = worker(
+        com_uso(chamada("bloquear_cartao", final_cartao="4821", motivo="perdi")),
+        com_uso(AIMessage("Ana, bloqueei o cartão final 4821.")),
+    )
+    async with rodando(w, filas):
+        primeira = await eventos(grafo, {"messages": [HumanMessage("Perdi meu cartão")]}, ana, "t1")
+        decisoes = [(a, {"type": "approve"}) for a in dict(primeira)["pendente"]["acoes"]]
+        # o nó roda de novo desde o início: a pausa do passo 0 volta do Redis, sem avisos
+        segunda = await eventos(grafo, Command(resume=retomada(decisoes)), ana, "t1")
+
+    passos = [(d["etapa"], d.get("nome")) for e, d in primeira + segunda if e == "passo"]
+    assert passos == [
+        ("triagem", None),
+        ("ferramenta", "bloquear_cartao"),
+        ("resultado", "bloquear_cartao"),
+        ("sugestao", None),
+    ]
+    assert dict(primeira)["consumo"]["tokens_entrada"] == 1000
+    assert dict(segunda)["consumo"]["tokens_entrada"] == 2000  # o total do atendimento: cada chamada uma vez
+    assert await consumo_do_atendimento(store, "t1") == dict(segunda)["consumo"]
+
+
+async def test_pedido_repetido_nao_avisa_de_novo(transporte, filas, worker):
+    w = worker(com_uso(chamada("listar_cartoes")), com_uso(AIMessage("Ana, seus cartões estão ativos.")))
+    pedido = corpo("cartoes", "Perdi meu cartão")
+    primeiros, repetidos = [], []
+    async with rodando(w, filas):
+        await transporte.pedir(pedido, primeiros.append)
+        await transporte.redis.flushall()  # o pedido passa pela fila de novo; o worker responde do store
+        await transporte.pedir(pedido, repetidos.append)
+
+    assert [a["passo"]["etapa"] for a in primeiros if "passo" in a] == ["ferramenta", "resultado"]
+    assert primeiros[-1]["consumo"]["gemini-3.5-flash-lite"]["input_tokens"] == 2000  # por último, as duas chamadas
+    assert repetidos == []

@@ -9,14 +9,18 @@ import asyncio
 import contextlib
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
+from langchain_core.callbacks import UsageMetadataCallbackHandler
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.store.base import BaseStore
 from langgraph.types import Command
 
 from copiloto.agentes.especialistas import criar_agente, especialistas_do_banco
+from copiloto.api.eventos import pedaco_do_rascunho, traduzir
 from copiloto.config import Configuracoes
 from copiloto.dependencias import abrir_recursos
 from copiloto.dominio import Banco, Contexto
@@ -24,7 +28,6 @@ from copiloto.fila.transporte import Transporte, abrir_transporte, correlacao, c
 from copiloto.grafo.nos import responder
 from copiloto.memoria.cliente import consolidador, ferramenta_lembrar
 from copiloto.memoria.conhecimento import ferramenta_conhecimento
-from copiloto.memoria.registro import RegistroDeAcoes
 
 log = logging.getLogger(__name__)
 RESPOSTAS = ("filas", "respostas")  # no store: correlação → resposta do worker
@@ -44,10 +47,13 @@ class AgenteNaConversa:
 
     Faz o papel do agente dentro do `responder`: começa a conversa, retoma com as decisões do atendente ou devolve o
     que já existe. Uma mensagem repetida (o nó rodou de novo, a fila entregou duas vezes) não chama o modelo de novo.
+    Só quando o agente roda, `avisar` recebe os passos, o rascunho e o consumo, no formato dos eventos da API.
     """
 
     agente: CompiledStateGraph
+    assunto: str
     conversa: str
+    avisar: Callable[[dict[str, Any]], Awaitable[None]]
     decisoes: Any = None
 
     async def ainvoke(self, entrada: Any, *, context: Contexto) -> dict[str, Any]:
@@ -61,10 +67,25 @@ class AgenteNaConversa:
             entrada = None
         elif estado.values:  # já terminou
             return estado.values
-        resultado = await self.agente.ainvoke(entrada, config, context=context)
-        if pausas := resultado.get("__interrupt__"):
-            raise Pausa(pausas[0].value)
-        return resultado
+        uso = UsageMetadataCallbackHandler()
+        caminho = (self.assunto,)  # o mesmo formato do subgrafo do especialista no modo local
+        try:
+            async for modo, dados in self.agente.astream(
+                entrada, {**config, "callbacks": [uso]}, context=context, stream_mode=["updates", "messages"]
+            ):
+                if modo == "messages":
+                    eventos = [p] if (p := pedaco_do_rascunho(caminho, *dados)) else []
+                else:
+                    eventos = [e for no, atualizacao in dados.items() for e in traduzir(caminho, no, atualizacao)]
+                for evento in eventos:
+                    await self.avisar({evento.event: evento.data})
+        finally:
+            if uso.usage_metadata:  # também quando falhou: o que foi gasto conta
+                await self.avisar({"consumo": uso.usage_metadata})
+        estado = await self.agente.aget_state(config)  # o que o ainvoke devolveria: a pausa ou o resultado
+        if estado.interrupts:
+            raise Pausa(estado.interrupts[0].value)
+        return estado.values
 
 
 @dataclass(frozen=True)
@@ -85,7 +106,8 @@ class Worker:
             resposta = item.value
         if not resposta:
             assunto = corpo["assunto"]
-            agente = AgenteNaConversa(self.agentes[assunto], corpo["conversa"], corpo.get("decisoes"))
+            avisar = partial(self.transporte.avisar, chave)
+            agente = AgenteNaConversa(self.agentes[assunto], assunto, corpo["conversa"], avisar, corpo.get("decisoes"))
             pedido = pedido_do_json(corpo["pedido"])
             try:
                 parte = await responder(assunto, agente, self.banco, self.store, pedido, Contexto(**corpo["contexto"]))
@@ -129,7 +151,7 @@ class Worker:
 
 async def rodar(cfg: Configuracoes, assuntos: list[str] | None = None) -> None:
     async with abrir_recursos(cfg) as r, abrir_transporte(cfg) as transporte:
-        especialistas = especialistas_do_banco(r.banco, RegistroDeAcoes(r.store))
+        especialistas = especialistas_do_banco(r.ferramentas, r.banco)
         if desconhecidos := set(assuntos or ()) - {e.nome for e in especialistas}:
             raise SystemExit(f"Assuntos sem especialista: {', '.join(sorted(desconhecidos))}")
         # shortcut: repete as ferramentas comuns do montar_grafo; unificar quando o montagem.py expuser uma função

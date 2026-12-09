@@ -21,10 +21,12 @@ from copiloto.api.teto import SEM_TETO, TetoDiario
 from copiloto.config import Configuracoes
 from copiloto.dados.banco_postgres import abrir_banco
 from copiloto.dominio import Banco
+from copiloto.ferramentas.conexao import ferramentas_do_banco
 from copiloto.fila.transporte import abrir_transporte
 from copiloto.grafo.montagem import montar_grafo
 from copiloto.memoria.conhecimento import carregar_conhecimento
 from copiloto.memoria.persistencia import abrir_persistencia
+from copiloto.memoria.registro import RegistroDeAcoes
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +50,7 @@ class Recursos:
     store: BaseStore
     checkpointer: BaseCheckpointSaver
     busca_web: BaseTool | None
+    ferramentas: dict[str, BaseTool]  # as do servidor MCP do banco, com o cliente da sessão
 
 
 def criar_modelo(nome: str, cfg: Configuracoes, **extra: Any) -> BaseChatModel | None:
@@ -67,11 +70,17 @@ def criar_modelo(nome: str, cfg: Configuracoes, **extra: Any) -> BaseChatModel |
     )
 
 
+def criar_modelos(cfg: Configuracoes) -> list[BaseChatModel]:
+    """O principal e as reservas, na ordem em que são tentados; fica fora quem não tem chave."""
+    nomes = [cfg.modelo, *filter(None, (n.strip() for n in cfg.modelos_reserva.split(",")))]
+    log.info("Fila de modelos: %s.", " > ".join(nomes))
+    return [m for nome in nomes if (m := criar_modelo(nome, cfg))]
+
+
 @asynccontextmanager
 async def abrir_recursos(cfg: Configuracoes) -> AsyncIterator[Recursos]:
     chave = cfg.google_api_key.get_secret_value()
-    nomes = [cfg.modelo, *filter(None, (n.strip() for n in cfg.modelos_reserva.split(",")))]
-    modelo, *reservas = [m for nome in nomes if (m := criar_modelo(nome, cfg))]
+    modelo, *reservas = criar_modelos(cfg)
     embeddings = GoogleGenerativeAIEmbeddings(
         model=cfg.modelo_embeddings, google_api_key=chave, output_dimensionality=cfg.dimensoes_embeddings
     )
@@ -85,9 +94,10 @@ async def abrir_recursos(cfg: Configuracoes) -> AsyncIterator[Recursos]:
         log.info(
             "Persistência: %s. Trechos indexados agora: %d.", "Postgres" if cfg.database_url else "memória", indexados
         )
-        log.info("Fila de modelos: %s.", " > ".join(nomes))
         with abrir_banco(cfg.database_url) as banco:
-            yield Recursos(modelo, reservas, banco, store, checkpointer, busca_web)
+            async with ferramentas_do_banco(banco, RegistroDeAcoes(store), cfg.mcp_url) as ferramentas:
+                log.info("Ferramentas do banco por MCP: %s.", cfg.mcp_url or "servidor neste processo")
+                yield Recursos(modelo, reservas, banco, store, checkpointer, busca_web, ferramentas)
 
 
 @asynccontextmanager
@@ -104,6 +114,7 @@ async def abrir_dependencias(cfg: Configuracoes | None = None) -> AsyncIterator[
             store=r.store,
             checkpointer=r.checkpointer,
             busca_web=r.busca_web,
+            ferramentas=r.ferramentas,
             transporte=transporte,  # sem ele, os especialistas rodam aqui mesmo
         )
         log.info("Especialistas: %s.", "nos workers, pelas filas" if transporte else "no processo da API")

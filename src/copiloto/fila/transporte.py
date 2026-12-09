@@ -6,7 +6,7 @@ atributo e uma DLQ. O worker guarda a resposta no Redis e publica no canal da co
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Iterable, Mapping
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -54,8 +54,11 @@ class Transporte:
             MessageAttributes={"assunto": {"DataType": "String", "StringValue": corpo["assunto"]}},
         )
 
-    async def pedir(self, corpo: dict[str, Any]) -> dict[str, Any]:
-        """Publica o pedido e espera a resposta do worker: `{"parte": ...}` ou `{"pausa": ...}`."""
+    async def pedir(
+        self, corpo: dict[str, Any], ao_vivo: Callable[[dict[str, Any]], None] = lambda _: None
+    ) -> dict[str, Any]:
+        """Publica o pedido e espera a resposta do worker: `{"parte": ...}` ou `{"pausa": ...}`. O que o worker avisa
+        antes dela (passos, rascunho e consumo do agente) vai para `ao_vivo`."""
         chave = correlacao(corpo)
         async with self.redis.pubsub() as inscricao:
             await inscricao.subscribe(
@@ -67,8 +70,12 @@ class Transporte:
             try:
                 async with asyncio.timeout(self.espera):
                     async for mensagem in inscricao.listen():
-                        if mensagem["type"] == "message":
-                            return json.loads(mensagem["data"])
+                        if mensagem["type"] != "message":
+                            continue
+                        dados = json.loads(mensagem["data"])
+                        if "parte" in dados or "pausa" in dados:
+                            return dados
+                        ao_vivo(dados)
             except TimeoutError:
                 raise TimeoutError(f"{corpo['assunto']}: o worker não respondeu em {self.espera:.0f} s") from None
         raise ConnectionError("o canal de respostas fechou antes da resposta")
@@ -81,6 +88,10 @@ class Transporte:
         dados = json.dumps(resposta)
         await self.redis.set(f"copiloto:resposta:{chave}", dados, ex=GUARDA_SEGUNDOS)
         await self.redis.publish(_canal(chave), dados)
+
+    async def avisar(self, chave: str, aviso: dict[str, Any]) -> None:
+        # só publica, sem guardar: o pedido repetido recebe só a resposta, sem repetir passos no painel nem consumo
+        await self.redis.publish(_canal(chave), json.dumps(aviso))
 
 
 def _canal(chave: str) -> str:

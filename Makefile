@@ -1,5 +1,5 @@
 # Atalhos. `make` sozinho sobe tudo local; `make help` lista o resto.
-.PHONY: dev api front banco filas worker parar sessao-aws juiz check lint synth test segredo deploy deploy-google destroy help
+.PHONY: dev api front banco filas worker parar sessao-aws studio juiz check lint synth test segredo deploy deploy-google destroy help
 
 dev: banco sessao-aws web/node_modules ## sobe banco, API (8000) e front (4200) num terminal só; Ctrl+C para
 	$(MAKE) -j2 api front
@@ -26,6 +26,9 @@ parar: ## para o Postgres, o moto e o Redis (API, front e worker param com Ctrl+
 # A sessão do `aws login` expira: só abre o navegador quando ela venceu.
 sessao-aws:
 	@aws sts get-caller-identity >/dev/null 2>&1 || aws login
+
+studio: sessao-aws ## abre o grafo no LangGraph Studio (langgraph dev, porta 2024)
+	uv run langgraph dev --allow-blocking  # a montagem lê a base e o banco fictício do disco, sem async
 
 juiz: ## roda o juiz (LLM-as-judge) nas revisões mais recentes guardadas no Postgres
 	uv run python evals/avaliar_respostas.py

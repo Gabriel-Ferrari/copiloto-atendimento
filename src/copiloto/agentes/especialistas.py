@@ -1,10 +1,11 @@
 """Especialistas: um agente por assunto, cada um com as suas ferramentas.
 
 Para criar um especialista novo, acrescente um item em `especialistas_do_banco`: a triagem passa a
-conhecer a categoria e o grafo ganha o nó, sem mudar mais nada.
+conhecer a categoria e o grafo ganha o nó, sem mudar mais nada. As ferramentas vêm do servidor MCP do banco
+(`copiloto.ferramentas`), pelo nome.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, NotRequired
 
@@ -27,10 +28,6 @@ from langgraph.store.base import BaseStore
 
 from copiloto.agentes import prompts
 from copiloto.dominio import Banco, Contexto, brl
-from copiloto.ferramentas.cartoes import ferramentas_de_cartoes
-from copiloto.ferramentas.conta import ferramentas_de_conta
-from copiloto.ferramentas.pix import ferramentas_de_pix
-from copiloto.memoria.registro import RegistroDeAcoes
 
 
 @dataclass(frozen=True)
@@ -75,8 +72,12 @@ def descricao_da_acao(banco: Banco) -> Callable[..., str]:
     return descrever
 
 
-def especialistas_do_banco(banco: Banco, registro: RegistroDeAcoes) -> list[Especialista]:
+def especialistas_do_banco(ferramentas: Mapping[str, BaseTool], banco: Banco) -> list[Especialista]:
     descrever = descricao_da_acao(banco)
+
+    def do_servidor(*nomes: str) -> tuple[BaseTool, ...]:
+        return tuple(ferramentas[n] for n in nomes)  # KeyError: o servidor MCP não tem a ferramenta
+
     return [
         Especialista(
             nome="cartoes",
@@ -90,7 +91,7 @@ def especialistas_do_banco(banco: Banco, registro: RegistroDeAcoes) -> list[Espe
                 "que o cliente disse: se uma compra só bater, conteste essa sem perguntar de novo; se nenhuma ou mais de "
                 "uma bater, mostre as últimas compras e pergunte qual é."
             ),
-            ferramentas=tuple(ferramentas_de_cartoes(banco, registro)),
+            ferramentas=do_servidor("listar_cartoes", "ultimas_compras", "bloquear_cartao", "abrir_contestacao"),
             sensiveis=("bloquear_cartao", "abrir_contestacao"),
             descrever=descrever,
         ),
@@ -106,7 +107,9 @@ def especialistas_do_banco(banco: Banco, registro: RegistroDeAcoes) -> list[Espe
                 "cabe o MED (solicitar_devolucao_med). Engano, como pessoa, chave ou valor errado, sem golpe: o MED não "
                 "se aplica; use pedir_devolucao_por_engano. Desacordo comercial: nenhuma das duas."
             ),
-            ferramentas=tuple(ferramentas_de_pix(banco, registro)),
+            ferramentas=do_servidor(
+                "ultimos_pix", "consultar_limites_pix", "solicitar_devolucao_med", "pedir_devolucao_por_engano"
+            ),
             sensiveis=("solicitar_devolucao_med", "pedir_devolucao_por_engano"),
             descrever=descrever,
         ),
@@ -114,7 +117,7 @@ def especialistas_do_banco(banco: Banco, registro: RegistroDeAcoes) -> list[Espe
             nome="conta",
             descricao="Conta corrente: saldo, extrato, pacote de serviços, tarifas, saque, TED e dúvidas gerais.",
             instrucoes="Você cuida da conta corrente, do pacote de serviços e das tarifas.",
-            ferramentas=tuple(ferramentas_de_conta(banco)),
+            ferramentas=do_servidor("consultar_saldo", "consultar_pacote"),
         ),
     ]
 
