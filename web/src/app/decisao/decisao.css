@@ -189,3 +189,13 @@ textarea {
   color: var(--tinta-suave);
   font-size: 0.8125rem;
 }
+
+.descricao {
+  margin: 0.375rem 0 0;
+  font-size: 0.875rem;
+}
+
+.descricao.atencao {
+  color: var(--perigo);
+  font-weight: 600;
+}

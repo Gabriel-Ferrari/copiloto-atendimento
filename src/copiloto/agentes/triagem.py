@@ -29,11 +29,15 @@ class Regra:
 
 # A ordem importa: a primeira que casar decide. Golpe com Pix ou cartão vai para o especialista,
 # que consegue agir (MED, bloqueio); golpe sem produto vai direto para a segurança.
+# Regra é para mensagem de um assunto só: com assunto da conta junto ("perdi meu cartão e quero saber meu saldo"), a
+# regra mandaria só para um especialista e o outro pedido ficaria sem resposta. Aí o modelo decide.
+_SEM_CONTA = r"^(?!.*\b(?:saldo|extrato|tarifa|pacote))"
 REGRAS_PADRAO = (
     Regra(
         re.compile(
-            r"cart(?:[ãa]o|[õo]es).{0,25}(roubad|furtad|perdid)|(perdi|roubaram|furtaram).{0,25}cart(?:[ãa]o|[õo]es)",
-            re.I,
+            _SEM_CONTA + r".*(?:cart(?:[ãa]o|[õo]es).{0,25}(roubad|furtad|perdid)|"
+            r"(perdi|roubaram|furtaram).{0,25}cart(?:[ãa]o|[õo]es))",
+            re.I | re.S,
         ),
         "cartoes",
         "Perda ou roubo de cartão.",
@@ -46,7 +50,12 @@ REGRAS_PADRAO = (
         "A mensagem fala de Pix.",
     ),
     Regra(
-        re.compile(r"\b(golpe|golpista|estelionat|sequestr|amea[çc])", re.I),
+        # com produto na mensagem (o Pix já caiu na regra acima, se estava sozinho), o modelo decide quem age
+        re.compile(
+            r"^(?!.*\b(?:pix|cart(?:[ãa]o|[õo]es)|fatura|compra|saldo|extrato|tarifa|pacote))"
+            r".*\b(golpe|golpista|estelionat|sequestr|amea[çc])",
+            re.I | re.S,
+        ),
         SEGURANCA,
         "Relato de golpe sem produto: segurança primeiro.",
     ),

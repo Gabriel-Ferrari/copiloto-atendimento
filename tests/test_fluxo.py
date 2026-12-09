@@ -52,6 +52,36 @@ async def test_pix_com_golpe_pede_aprovacao_e_registra_a_devolucao(montar, store
     assert final["messages"][-1].text == "Ana, abri o pedido de devolução do Pix de R$ 1.500,00."
 
 
+async def test_pix_por_engano_pede_devolucao_voluntaria_com_o_pix_descrito(montar, store, ana):
+    grafo = montar(
+        [
+            chamada("pedir_devolucao_por_engano", transacao_id="p-2001"),
+            AIMessage("Ana, pedimos ao banco do recebedor a devolução do Pix."),
+        ]
+    )
+    entrada = {"messages": [HumanMessage("Mandei um Pix de 1500 pra pessoa errada, pede a devolução")]}
+
+    await grafo.ainvoke(entrada, config("t-engano"), context=ana)
+    (pausa,) = (await grafo.aget_state(config("t-engano"))).interrupts
+    (pedido,) = pausa.value["action_requests"]
+    # o atendente confere o Pix pelo que o banco tem, não pelo id
+    assert pedido["description"] == "Pix de R$ 1.500,00 para Carlos M. (chave aleatória), em 06/12."
+
+    await grafo.ainvoke(Command(resume={"decisions": [{"type": "approve"}]}), config("t-engano"), context=ana)
+    assert RegistroDeAcoes(store).buscar("c-001", "engano", "p-2001")["protocolo"].startswith("ENG-")
+    assert RegistroDeAcoes(store).buscar("c-001", "med", "p-2001") is None  # engano não é MED
+
+
+async def test_acao_com_id_que_nao_existe_avisa_o_atendente(montar, store, ana):
+    # conversa real da demo: o cliente ditou um id, e o modelo pôs ele na ação
+    grafo = montar([chamada("solicitar_devolucao_med", transacao_id="19284672", motivo="assalto")])
+    await grafo.ainvoke({"messages": [HumanMessage("O id do Pix é 19284672")]}, config("t-id"), context=ana)
+    (pausa,) = (await grafo.aget_state(config("t-id"))).interrupts
+    assert pausa.value["action_requests"][0]["description"] == (
+        "Atenção: a transação 19284672 não está no extrato do cliente."
+    )
+
+
 async def test_acao_recusada_nao_roda(montar, store, ana):
     grafo = montar(
         [

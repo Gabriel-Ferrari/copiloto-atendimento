@@ -26,6 +26,7 @@ def triagem(banco, store):
         ("Fiz um PIX errado", "pix"),
         ("Caí num golpe e fiz um Pix de 1500", "pix"),  # dá para pedir o MED
         ("Perdi meu cartão e preciso fazer um Pix urgente", "cartoes"),  # bloquear vem primeiro
+        ("Me roubaram 179 no pix em um assalto", "pix"),  # conversa real da demo
         ("oi", "boas_vindas"),
         ("Bom dia!", "boas_vindas"),
         ("oi, tudo bem?", "boas_vindas"),
@@ -45,6 +46,9 @@ def test_regras_decidem_sem_chamar_o_modelo(triagem, texto, destino):
         "oi, quero ver meu saldo",  # cumprimento com assunto
         "qual é meu limite para transações via pix e quais são os meus cartões?",  # dois assuntos
         "Quero ver meu saldo e fazer um Pix",
+        "perdi meu cartão e quero saber meu saldo",  # dois assuntos: a regra do cartão não pode engolir o saldo
+        "Caí num golpe e mandei um Pix. Pede a devolução e me diz como fica meu saldo",
+        "Caí num golpe e apareceu uma compra no meu cartão",  # golpe com produto: o especialista age
     ],
 )
 def test_sem_regra_fica_para_o_modelo(triagem, texto):

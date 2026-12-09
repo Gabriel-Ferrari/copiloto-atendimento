@@ -15,7 +15,13 @@ from copiloto.agentes.prompts import contexto_do_cliente, divisao_de_assuntos, f
 from copiloto.agentes.triagem import BOAS_VINDAS, FORA_DO_ESCOPO, SEGURANCA, Triagem
 from copiloto.dominio import Banco, Contexto
 from copiloto.grafo.estado import Estado, Pedido
-from copiloto.guardrails import citacoes_sem_base, pedidos_de_dado_sensivel, prazos_e_valores_sem_fonte
+from copiloto.guardrails import (
+    acoes_faladas,
+    citacoes_sem_base,
+    pedidos_de_dado_sensivel,
+    prazos_e_valores_sem_fonte,
+    sem_markdown,
+)
 from copiloto.memoria.cliente import lembrancas
 
 RESPOSTAS_FIXAS = {
@@ -114,7 +120,7 @@ def no_especialista(assunto: str, agente: CompiledStateGraph, banco: Banco):
     return especialista
 
 
-def no_juntar(redator: Runnable, banco: Banco):
+def no_juntar(redator: Runnable, banco: Banco, acoes: frozenset[str] = frozenset()):
     async def juntar(estado: Estado, runtime: Runtime[Contexto]) -> dict:
         """Espera todos os especialistas e redige uma resposta só, na ordem da triagem: o cliente lê uma voz, sem
         saber que a mensagem foi dividida. Os alertas olham o texto final contra tudo o que foi consultado, então um
@@ -131,15 +137,21 @@ def no_juntar(redator: Runnable, banco: Banco):
                 sugestao = redigida.text.strip() or sugestao
             except Exception:  # as respostas coladas soam pior, mas o atendente revisa antes de enviar
                 log.warning("Falha na redação da resposta; seguem as respostas de cada assunto.", exc_info=True)
+        sugestao = sem_markdown(sugestao)
         consultas = [c for _, p in partes for c in p["consultas"]]
         base = [c["texto"] for c in consultas if c["ferramenta"] == "buscar_conhecimento"]
         alertas = [f"Fonte citada que não veio da base: [{c}]" for c in citacoes_sem_base(sugestao, base)]
-        # prazo ou valor vale se veio de qualquer consulta (base, extrato, limites) ou do contexto do cliente
+        # prazo ou valor vale se veio de qualquer consulta (base, extrato, limites), do contexto ou da mensagem do cliente
         consultado = [*(p["contexto"] for _, p in partes), *(c["texto"] for c in consultas)]
+        # o valor pode ter sido dito numa mensagem anterior ("me roubaram 179", depois "o id é ...")
+        ditos_pelo_cliente = "\n".join(m.text for m in estado["messages"] if m.type == "human")
         alertas += [
-            f"Prazo ou valor que não veio das consultas: {t}" for t in prazos_e_valores_sem_fonte(sugestao, consultado)
+            f"Prazo ou valor que não veio das consultas: {t}"
+            for t in prazos_e_valores_sem_fonte(sugestao, consultado, ditos_pelo_cliente)
         ]
         alertas += [f"Pede ao cliente o que o banco nunca pede: {d}" for d in pedidos_de_dado_sensivel(sugestao)]
+        if not any(c["ferramenta"] in acoes for c in consultas):  # aprovada ou recusada, a ação vira consulta
+            alertas += [f"Fala de uma ação que não rodou: {t}" for t in acoes_faladas(sugestao)]
         return {"sugestao": sugestao, "alertas": alertas, "consultas": consultas}
 
     return juntar

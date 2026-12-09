@@ -41,6 +41,9 @@
             }
           </div>
         </div>
+        @if (descricaoDoBanco(a.descricao); as descricao) {
+          <p class="descricao" [class.atencao]="descricao.startsWith('Atenção')">{{ descricao }}</p>
+        }
         @if (edicoes()[i]; as edicao) {
           <div class="correcao">
             @for (campo of campos(edicao); track campo.chave) {

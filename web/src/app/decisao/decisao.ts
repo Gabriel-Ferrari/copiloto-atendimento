@@ -18,6 +18,10 @@ export class Decisao {
   protected readonly rotulo = rotulo;
   protected readonly rotulos = rotulos;
   protected readonly argumentos = argumentos;
+  /** O que o sistema do banco tem sobre a ação; o texto padrão do middleware (nome e argumentos crus) não entra. */
+  protected descricaoDoBanco(descricao: string | undefined): string {
+    return descricao && !descricao.startsWith('Ação pede aprovação') ? descricao : '';
+  }
 
   protected readonly revisao = computed(() => {
     const p = this.atendimento.pendente();

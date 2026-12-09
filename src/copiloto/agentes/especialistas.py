@@ -4,9 +4,9 @@ Para criar um especialista novo, acrescente um item em `especialistas_do_banco`:
 conhecer a categoria e o grafo ganha o nó, sem mudar mais nada.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import NotRequired
+from typing import Any, NotRequired
 
 from langchain.agents import AgentState, create_agent
 from langchain.agents.middleware import (
@@ -18,13 +18,15 @@ from langchain.agents.middleware import (
     dynamic_prompt,
 )
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import ToolCall
 from langchain_core.tools import BaseTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.runtime import Runtime
 from langgraph.store.base import BaseStore
 
 from copiloto.agentes import prompts
-from copiloto.dominio import Banco, Contexto
+from copiloto.dominio import Banco, Contexto, brl
 from copiloto.ferramentas.cartoes import ferramentas_de_cartoes
 from copiloto.ferramentas.conta import ferramentas_de_conta
 from copiloto.ferramentas.pix import ferramentas_de_pix
@@ -38,6 +40,8 @@ class Especialista:
     instrucoes: str
     ferramentas: tuple[BaseTool, ...]
     sensiveis: tuple[str, ...] = ()  # ferramentas que pausam para o atendente aprovar
+    # o que o atendente lê no cartão de aprovação, com os dados reais do que a ação vai mexer
+    descrever: Callable[..., str] | None = None
 
     def __post_init__(self) -> None:
         desconhecidas = set(self.sensiveis) - {f.name for f in self.ferramentas}
@@ -45,7 +49,34 @@ class Especialista:
             raise ValueError(f"{self.nome}: ferramentas sensíveis que não existem: {desconhecidas}")
 
 
+def descricao_da_acao(banco: Banco) -> Callable[..., str]:
+    """Descreve a ação pendente com o que o sistema do banco tem: valor, data e destinatário do Pix ou tipo do cartão.
+
+    O modelo pode pôr na ação um id que o cliente ditou e que não existe (conversa real da demo): o atendente vê o
+    aviso antes de aprovar, em vez de aprovar um número que não consegue conferir.
+    """
+
+    def descrever(chamada: ToolCall, _estado: Any, runtime: Runtime[Contexto]) -> str:
+        cliente = banco.buscar_cliente(runtime.context.cliente_id)
+        args = chamada["args"]
+        if transacao_id := args.get("transacao_id"):
+            t = cliente.transacao(str(transacao_id))
+            if t is None:
+                return f"Atenção: a transação {transacao_id} não está no extrato do cliente."
+            quem = f"para {t.contraparte}" if t.meio == "pix" else t.descricao
+            return f"{'Pix' if t.meio == 'pix' else 'Compra'} de {brl(t.valor)} {quem}, em {t.data:%d/%m}."
+        if final := args.get("final_cartao"):
+            c = cliente.cartao(str(final))
+            if c is None:
+                return f"Atenção: o cliente não tem cartão final {final}."
+            return f"Cartão de {'crédito' if c.tipo == 'credito' else 'débito'} final {c.final}, hoje {c.status}."
+        return ""
+
+    return descrever
+
+
 def especialistas_do_banco(banco: Banco, registro: RegistroDeAcoes) -> list[Especialista]:
+    descrever = descricao_da_acao(banco)
     return [
         Especialista(
             nome="cartoes",
@@ -55,17 +86,29 @@ def especialistas_do_banco(banco: Banco, registro: RegistroDeAcoes) -> list[Espe
                 "quando o cliente diz o final ou o tipo ('de crédito', 'de débito') e só um cartão dele é desse tipo, ou "
                 "quando ele tem um cartão só: nesses casos, bloqueie esse cartão sem perguntar de novo. Se não estiver "
                 "identificado, não bloqueie e pergunte qual é. Só bloqueie mais de um cartão se o cliente pedir. Para "
-                "compra não reconhecida, mostre as últimas compras e confirme qual é antes de contestar."
+                "compra não reconhecida, veja as últimas compras com ultimas_compras e compare valor, data e loja com o "
+                "que o cliente disse: se uma compra só bater, conteste essa sem perguntar de novo; se nenhuma ou mais de "
+                "uma bater, mostre as últimas compras e pergunte qual é."
             ),
             ferramentas=tuple(ferramentas_de_cartoes(banco, registro)),
             sensiveis=("bloquear_cartao", "abrir_contestacao"),
+            descrever=descrever,
         ),
         Especialista(
             nome="pix",
             descricao="Pix: envio, limites, Pix agendado, Pix por engano, golpe ou fraude com Pix e pedido de devolução.",
-            instrucoes="Você cuida de Pix. Diferencie golpe (cabe MED) de engano ou desacordo comercial (não cabe).",
+            instrucoes=(
+                "Você cuida de Pix. Para achar o Pix de que o cliente fala, use ultimos_pix e compare valor, data e "
+                "destinatário. O cliente não vê o id: nunca peça o id a ele, e numa ação use só um id que veio de "
+                "ultimos_pix. Se um Pix só bater, é esse. Se nenhum ou mais de um bater, diga isso e mostre os últimos "
+                "Pix pela data, pelo valor e pelo destinatário, para o cliente apontar qual. Se ele pediu a devolução e o "
+                "Pix está identificado, chame a ação sem pedir confirmação: o atendente aprova antes. Golpe, fraude ou coação: "
+                "cabe o MED (solicitar_devolucao_med). Engano, como pessoa, chave ou valor errado, sem golpe: o MED não "
+                "se aplica; use pedir_devolucao_por_engano. Desacordo comercial: nenhuma das duas."
+            ),
             ferramentas=tuple(ferramentas_de_pix(banco, registro)),
-            sensiveis=("solicitar_devolucao_med",),
+            sensiveis=("solicitar_devolucao_med", "pedir_devolucao_por_engano"),
+            descrever=descrever,
         ),
         Especialista(
             nome="conta",
@@ -93,7 +136,13 @@ def criar_agente(
     def prompt_com_cliente(request: ModelRequest) -> str:
         return f"{prompts.BASE}\n\n{especialista.instrucoes}\n\n{request.state.get('contexto_cliente', '')}"
 
-    aprovacao = {nome: {"allowed_decisions": ["approve", "edit", "reject"]} for nome in especialista.sensiveis}
+    aprovacao: dict[str, Any] = {
+        nome: {
+            "allowed_decisions": ["approve", "edit", "reject"],
+            **({"description": especialista.descrever} if especialista.descrever else {}),
+        }
+        for nome in especialista.sensiveis
+    }
     return create_agent(
         modelo,
         [*especialista.ferramentas, *comuns],

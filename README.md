@@ -35,8 +35,8 @@ existe, bloqueia o cartão errado. Um atendente sozinho perde tempo entre telas 
 Este projeto é um copiloto, não um robô autônomo:
 
 - o copiloto divide a mensagem em assuntos, consulta os dados e as normas, propõe ações e redige uma resposta só;
-- uma ação sensível (bloquear cartão, contestar compra, pedir a devolução de um Pix pelo MED) pausa até o atendente
-  aprovar, corrigir os dados ou recusar;
+- uma ação sensível (bloquear cartão, contestar compra, pedir a devolução de um Pix pelo MED no golpe ou ao banco do
+  recebedor no engano) pausa até o atendente aprovar, corrigir os dados ou recusar;
 - toda resposta passa pela revisão do atendente: aprovar, editar ou descartar. A decisão vira dado de avaliação;
 - alertas automáticos apontam o que conferir: fonte que não veio da base, prazo ou valor sem fonte, pedido de senha
   ou código.
@@ -115,7 +115,7 @@ sequenceDiagram
     participant F as SNS e SQS
     participant W as Worker
     participant R as Redis
-    A->>API: POST /mensagens "pede a devolução do Pix de 1500 e me diz como fica meu saldo"
+    A->>API: POST /mensagens "caí num golpe, pede a devolução do Pix de 1500 e me diz como fica meu saldo"
     Note over API: triagem: pix e conta, e conta espera pix
     API-->>A: SSE passo da triagem
     API->>R: SUBSCRIBE no canal da correlação do pix, passo 0
@@ -209,9 +209,14 @@ consulta nada. Se ela falhar, seguem as respostas de cada assunto, coladas.
 Os guardrails olham o texto final contra tudo o que os especialistas consultaram:
 
 - fonte entre colchetes que não veio de `buscar_conhecimento`;
-- prazo ou valor em reais que não aparece em nenhuma consulta nem no contexto do cliente ("7 dias úteis" quando a
-  norma diz "até 7 dias");
-- pedido de senha, CVV, código de segurança, token ou número do cartão ("nunca informe sua senha" não conta).
+- prazo ou valor em reais que não aparece em nenhuma consulta, no contexto do cliente nem no que ele escreveu ("7 dias
+  úteis" quando a norma diz "até 7 dias");
+- pedido de senha, CVV, código de segurança, token ou número do cartão ("nunca informe sua senha" não conta);
+- ação que a resposta diz ter feito ou que vai fazer ("vou pedir a devolução") quando nenhuma ação rodou no turno.
+  "Assim que você confirmar, vou bloquear" é orientação e não conta.
+
+O negrito e os títulos de markdown saem do texto final: o prompt pede texto simples, mas o Nova às vezes escreve
+negrito, que o chat mostraria cru.
 
 Antes disso, a API já mascarou CPF e cartão, e as ferramentas leem o cliente da sessão, nunca de um argumento do
 modelo.
@@ -226,9 +231,11 @@ inventar vira alerta como qualquer outro (há teste para isso).
 
 **O quê.** Há dois pontos de pausa:
 
-- o `HumanInTheLoopMiddleware` em `bloquear_cartao`, `abrir_contestacao` e `solicitar_devolucao_med`, com as
-  decisões aprovar, corrigir os dados (`edit`) ou recusar com motivo. Na correção, a API aceita só os campos que a
-  ação já tem, e o nome da ação vem da pendência, nunca do corpo do pedido;
+- o `HumanInTheLoopMiddleware` em `bloquear_cartao`, `abrir_contestacao`, `solicitar_devolucao_med` e
+  `pedir_devolucao_por_engano`, com as decisões aprovar, corrigir os dados (`edit`) ou recusar com motivo. Na
+  correção, a API aceita só os campos que a ação já tem, e o nome da ação vem da pendência, nunca do corpo do pedido.
+  O cartão da ação mostra o que o banco tem sobre ela (valor, data e destinatário do Pix, tipo do cartão) e avisa
+  quando o id não está no extrato: numa conversa real da demo, o modelo pôs na ação um id que o cliente ditou;
 - o nó `revisao`, com aprovar, editar ou descartar a resposta.
 
 Dois especialistas da mesma onda podem pausar juntos. A API mostra as ações numa lista só e devolve cada decisão à
@@ -482,8 +489,11 @@ O projeto segue em andamento. O que já foi feito está marcado; o resto não te
 - [x] Alertas para fonte que não veio da base, prazo ou valor sem fonte e pedido de senha ou código.
 - [x] LLM-as-judge da fundamentação, usando os descartes e as edições do atendente.
 - [x] Eval da triagem com mensagens ambíguas, com erros de digitação, com vários assuntos e com dependência entre eles.
-- [ ] Conversas de vários turnos no eval e o caso "perdi meu cartão e quero saber meu saldo", que cai só em cartões
-      pela regra fixa.
+- [x] Regras fixas da triagem só para mensagem de um assunto: "perdi meu cartão e quero saber meu saldo" vai ao modelo.
+- [x] Correções a partir das conversas reais da demo: o Pix é achado pelo valor, pela data e pelo destinatário (o
+      copiloto não pede o id ao cliente), engano vai para a devolução voluntária e golpe para o MED, alerta de ação
+      prometida que não rodou e texto sem negrito.
+- [ ] Conversas de vários turnos no eval.
 - [ ] Critérios de tom no juiz: uma voz só, texto sem markdown e nenhum pedido de dado que o banco não pede.
 - [ ] Testes do front (Vitest) para `sse.ts` e `AtendimentoService`.
 
@@ -491,6 +501,7 @@ O projeto segue em andamento. O que já foi feito está marcado; o resto não te
 - [x] `atendente_id` vindo do token (login com o Google, opcional) e visitante anônimo isolado por navegador.
 - [x] Teto diário de mensagens.
 - [x] Clientes por atendente: cada visitante tem a sua cópia dos clientes fictícios e vê só os que criou.
+- [x] Editar o nome e excluir os clientes criados; as cópias dos clientes de exemplo não mudam.
 - [ ] Login com o Cognito, com o Google federado.
 
 **AWS e filas**

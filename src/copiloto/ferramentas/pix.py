@@ -36,4 +36,20 @@ def ferramentas_de_pix(banco: Banco, registro: RegistroDeAcoes) -> list[BaseTool
         acao = registro.registrar(cliente_id, "med", transacao_id, motivo=motivo, valor=str(envio.valor))
         return f"Pedido de devolução (MED) aberto para o Pix de {brl(envio.valor)}. Protocolo {acao['protocolo']}."
 
-    return [ultimos_pix, consultar_limites_pix, solicitar_devolucao_med]
+    @tool
+    def pedir_devolucao_por_engano(transacao_id: str, runtime: ToolRuntime[Contexto]) -> str:
+        """Para Pix enviado por engano (pessoa, chave ou valor errado), sem golpe: o banco contata a instituição do
+        recebedor e pede a devolução voluntária, sem garantia. Só com pedido do cliente; o atendente aprova antes."""
+        cliente_id = runtime.context.cliente_id
+        if feito := registro.buscar(cliente_id, "engano", transacao_id):
+            return f"Já existe pedido de devolução para o Pix {transacao_id} (protocolo {feito['protocolo']})."
+        envio = banco.buscar_cliente(cliente_id).transacao(transacao_id)
+        if envio is None or envio.meio != "pix":
+            return f"O Pix {transacao_id} não está entre os envios do cliente."
+        acao = registro.registrar(cliente_id, "engano", transacao_id, valor=str(envio.valor))
+        return (
+            f"Pedido de devolução voluntária enviado à instituição do recebedor do Pix de {brl(envio.valor)}, sem "
+            f"garantia de devolução. Protocolo {acao['protocolo']}."
+        )
+
+    return [ultimos_pix, consultar_limites_pix, solicitar_devolucao_med, pedir_devolucao_por_engano]

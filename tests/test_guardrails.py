@@ -1,4 +1,11 @@
-from copiloto.guardrails import citacoes_sem_base, mascarar, pedidos_de_dado_sensivel, prazos_e_valores_sem_fonte
+from copiloto.guardrails import (
+    acoes_faladas,
+    citacoes_sem_base,
+    mascarar,
+    pedidos_de_dado_sensivel,
+    prazos_e_valores_sem_fonte,
+    sem_markdown,
+)
 
 
 def test_mascara_cartao_e_mantem_os_quatro_ultimos():
@@ -46,3 +53,26 @@ def test_pedido_de_senha_ou_codigo_vira_alerta_mas_orientacao_nao():
     assert pedidos_de_dado_sensivel("Me informe o CVV e o número completo do cartão.") == ["cvv"]
     assert pedidos_de_dado_sensivel("Nunca informe sua senha a ninguém, nem a quem diz ser do banco.") == []
     assert pedidos_de_dado_sensivel("Me confirme o final do cartão que você perdeu.") == []
+
+
+def test_valor_que_o_cliente_disse_nao_vira_alerta():
+    # conversas reais da demo: o cliente escreve "179" ou "1500 reais", e a resposta repete o valor
+    assert prazos_e_valores_sem_fonte("Ana, sinto muito pelos R$ 179.", [], "Me roubaram 179 no pix") == []
+    assert prazos_e_valores_sem_fonte("Bruno, o Pix de R$ 1.500,00...", [], "fiz um Pix de 1500 reais") == []
+    assert prazos_e_valores_sem_fonte("O saldo fica R$ 4.740,55.", [], "mandei 1500") == ["R$ 4.740,55"]
+
+
+def test_tira_negrito_e_titulo_e_mantem_o_resto():
+    texto = "## Passo a passo\nAna, preciso do **id da transação** e do __valor__. Cartão final 4821, R$ 1.500,00."
+    assert (
+        sem_markdown(texto)
+        == "Passo a passo\nAna, preciso do id da transação e do valor. Cartão final 4821, R$ 1.500,00."
+    )
+
+
+def test_acao_afirmada_vira_trecho_e_condicional_nao():
+    # conversa real da demo: prometeu a devolução sem chamar a ferramenta
+    assert acoes_faladas("Ana, vou pedir a devolução por golpe. Aguarde.") == ["vou pedir a devolução"]
+    assert acoes_faladas("Bloqueei o cartão final 4821 e já iniciei a contestação.") == ["Bloqueei", "já iniciei"]
+    assert acoes_faladas("Assim que você me informar o final, vou bloquear imediatamente.") == []
+    assert acoes_faladas("Seu saldo é R$ 3.240,55.") == []
