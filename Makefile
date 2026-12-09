@@ -33,7 +33,7 @@ sessao-aws:
 studio: sessao-aws ## abre o grafo no LangGraph Studio (langgraph dev, porta 2024)
 	uv run langgraph dev --allow-blocking  # a montagem lê a base e o banco fictício do disco, sem async
 
-juiz: ## roda o juiz (LLM-as-judge) nas revisões mais recentes guardadas no Postgres
+juiz: sessao-aws ## roda o juiz (LLM-as-judge) nas revisões mais recentes guardadas no Postgres
 	uv run python evals/avaliar_respostas.py
 
 check: lint synth test ## o que o CI roda, antes de commitar
@@ -53,11 +53,11 @@ test: web/node_modules
 
 # Cria o segredo com as chaves do .env, ou atualiza se já existir; o comando não mostra as chaves.
 # Depois de atualizar, a tarefa no ar só lê o valor novo quando reinicia (um deploy novo, por exemplo).
-segredo: sessao-aws ## guarda GOOGLE_API_KEY e TAVILY_API_KEY do .env no Secrets Manager
+segredo: sessao-aws ## guarda a TAVILY_API_KEY do .env no Secrets Manager
 	@if aws secretsmanager describe-secret --secret-id copiloto/chaves >/dev/null 2>&1; \
 		then acao="put-secret-value --secret-id"; else acao="create-secret --name"; fi; \
 	uv run python -c "import json; from dotenv import dotenv_values as v; e = v('.env'); \
-		print(json.dumps({'GOOGLE_API_KEY': e.get('GOOGLE_API_KEY') or e['GEMINI_API_KEY'], 'TAVILY_API_KEY': e.get('TAVILY_API_KEY') or ''}))" \
+		print(json.dumps({'TAVILY_API_KEY': e.get('TAVILY_API_KEY') or ''}))" \
 	| aws secretsmanager $$acao copiloto/chaves --secret-string file:///dev/stdin --query Name --output text
 
 deploy: sessao-aws synth ## publica na AWS só com visitantes (uns 20 min na primeira vez)

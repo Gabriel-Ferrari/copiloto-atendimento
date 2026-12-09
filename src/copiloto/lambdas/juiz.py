@@ -19,7 +19,6 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import Runnable, RunnableLambda
 
 from copiloto.auditoria import JULGADA, AuditoriaNoEventBridge
-from copiloto.config import Configuracoes
 from copiloto.dependencias import criar_modelo
 from copiloto.juiz import CRITERIOS, Julgamento, concorda, detalhes, mensagens
 
@@ -33,14 +32,10 @@ def com_nome(modelo: BaseChatModel, nome: str) -> Runnable:
 
 @cache
 def juiz() -> Runnable:
-    """O `MODELO_JUIZ` e, se ele falhar, a `RESERVA_JUIZ`. O Gemini sem cota do dia (429) passa a vez na hora: o
-    `criar_modelo` não repete o pedido no SDK do Google."""
-    if segredo := os.environ.get("SEGREDO_CHAVES"):  # a chave do Gemini vem do Secrets Manager, nunca do template
-        chaves = json.loads(boto3.client("secretsmanager").get_secret_value(SecretId=segredo)["SecretString"])
-        os.environ["GOOGLE_API_KEY"] = chaves["GOOGLE_API_KEY"]
-    cfg = Configuracoes()
+    """O `MODELO_JUIZ` e, se ele falhar (limite, alta demanda), a `RESERVA_JUIZ` na hora: o `criar_modelo` não repete
+    o pedido no SDK."""
     nomes = [os.environ["MODELO_JUIZ"], *filter(None, [os.environ.get("RESERVA_JUIZ")])]
-    principal, *reservas = [com_nome(criar_modelo(nome, cfg), nome) for nome in nomes]
+    principal, *reservas = [com_nome(criar_modelo(nome), nome) for nome in nomes]
     return principal.with_fallbacks(reservas).with_retry(stop_after_attempt=3)
 
 

@@ -24,7 +24,7 @@ export class CopilotoStack extends cdk.Stack {
         super(scope, id, props);
 
         // Sem NAT Gateway (o item mais caro de uma VPC, cobrado por hora).
-        // Pública: só as tarefas do Fargate, que saem para a internet (Bedrock, Gemini, Google) pelo IP público.
+        // Pública: só as tarefas do Fargate, que saem para a internet (Bedrock, busca na web, Google) pelo IP público.
         // Privada, sem rota para a internet: o banco e o load balancer, que só o CloudFront alcança.
         const vpc = new ec2.Vpc(this, 'Vpc', {
             maxAzs: 2, // o ALB e o RDS exigem duas zonas de disponibilidade

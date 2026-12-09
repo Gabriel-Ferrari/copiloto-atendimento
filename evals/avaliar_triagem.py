@@ -35,10 +35,9 @@ def conversa(caso: dict) -> list[AnyMessage]:
 
 async def main() -> None:
     cfg = Configuracoes()
-    # o Gemini gratuito aceita 15 chamadas por minuto: 12 por minuto deixa folga para a tela aberta ao lado
+    # 12 chamadas por minuto: folga no limite do Bedrock para o copiloto aberto ao lado
     ritmo = InMemoryRateLimiter(requests_per_second=0.2, max_bucket_size=1)
-    if (modelo := criar_modelo(cfg.modelo, cfg, rate_limiter=ritmo)) is None:
-        raise SystemExit(f"Falta a chave do provedor de {cfg.modelo}.")
+    modelo = criar_modelo(cfg.modelo, rate_limiter=ritmo)
     banco = BancoEmMemoria.do_arquivo()
     especialistas = especialistas_do_banco(ferramentas_diretas(banco, RegistroNoStore(InMemoryStore())), banco)
     triagem = Triagem(modelo, especialistas)

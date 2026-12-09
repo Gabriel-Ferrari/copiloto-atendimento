@@ -1,28 +1,23 @@
 """Configurações lidas do ambiente ou do arquivo .env."""
 
-from pydantic import AliasChoices, Field, SecretStr
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Configuracoes(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    google_api_key: SecretStr = Field(validation_alias=AliasChoices("GOOGLE_API_KEY", "GEMINI_API_KEY"))
     tavily_api_key: SecretStr | None = None
     # o Amazon Nova pelo Bedrock: credenciais da AWS (role da tarefa, ou `aws login` na máquina), sem chave aqui.
     # Os modelos da Anthropic no Bedrock passam pelo Marketplace, que o plano Free da AWS não libera.
     modelo: str = "bedrock_converse:global.amazon.nova-2-lite-v1:0"
-    # tentados em ordem quando o anterior falha. Primeiro o Mistral Large 3, também no Bedrock: foi o melhor reserva
-    # no eval da triagem (56/58). Depois, os do nível gratuito do Gemini, um ponto de atenção: saem quando o Bedrock
-    # provar que dá conta sozinho. A IAM da AWS (infra/lib/api.ts) libera só o Nova e o Mistral.
-    modelos_reserva: str = (
-        "bedrock_converse:mistral.mistral-large-3-675b-instruct,"
-        "google_genai:gemini-3.5-flash-lite,google_genai:gemini-3.1-flash-lite,google_genai:gemini-3.8-flash,"
-        "google_genai:gemini-3.6-flash,google_genai:gemini-4-hydrogen,google_genai:gemma-4-31b-it,"
-        "google_genai:gemma-4-26b-a4b-it"
-    )
-    modelo_embeddings: str = "gemini-embedding-001"
-    dimensoes_embeddings: int = 768
+    # tentados em ordem quando o anterior falha, separados por vírgula: o Mistral Large 3, também no Bedrock, foi o
+    # melhor reserva no eval da triagem (56/58). A IAM da AWS (infra/lib/api.ts) libera só o Nova e o Mistral.
+    modelos_reserva: str = "bedrock_converse:mistral.mistral-large-3-675b-instruct"
+    # o Titan v2 pelo Bedrock, que empatou com o gemini-embedding-001 no eval da busca (evals/avaliar_busca.py). Trocar
+    # o modelo ou as dimensões reindexa o store na partida (memoria/persistencia.py).
+    modelo_embeddings: str = "amazon.titan-embed-text-v2:0"
+    dimensoes_embeddings: int = 1024
     database_url: str | None = None
     google_client_id: str | None = None  # sem ele, a API roda sem login
     # mensagens por dia, no horário de Brasília; vazio é sem teto (o uso local). Na AWS, o link público tem teto.

@@ -108,7 +108,8 @@ def test_chaves_vem_do_secrets_manager_e_nao_do_template(recursos):
     definicao = conteiner(recursos)
     ambiente = {e["Name"]: e["Value"] for e in definicao["Environment"]}
     segredos = {s["Name"] for s in definicao["Secrets"]}
-    assert {"GOOGLE_API_KEY", "TAVILY_API_KEY", "PGPASSWORD"} <= segredos
+    assert {"TAVILY_API_KEY", "PGPASSWORD"} <= segredos
+    assert "GOOGLE_API_KEY" not in segredos  # sem Gemini: tudo pelo Bedrock, com a role da tarefa
     assert not segredos & set(ambiente)
     # o link é público: sem teto, visitantes gastariam os créditos sem limite
     assert int(ambiente["TETO_DIARIO_VISITANTES"]) > 0 and int(ambiente["TETO_DIARIO_POR_ATENDENTE"]) > 0
@@ -120,12 +121,13 @@ def test_health_check_na_rota_que_nao_chama_o_modelo(recursos):
     assert grupo["HealthCheckPath"] == "/api/saude"
 
 
-def test_bedrock_so_para_o_modelo_principal_e_o_reserva(recursos):
+def test_bedrock_so_para_o_modelo_principal_o_reserva_e_os_embeddings(recursos):
     # a política da API e do worker; o juiz da auditoria tem a dele (test_lambdas_da_trilha_com_menor_privilegio)
     [declaracao] = [d for d in declaracoes_da_role(recursos, "web") if "bedrock:InvokeModel" in acoes(d)]
     assert "*" not in declaracao["Resource"]
-    assert all("nova-2-lite" in json.dumps(r) or "mistral-large-3" in json.dumps(r) for r in declaracao["Resource"])
-    assert any("mistral-large-3" in json.dumps(r) for r in declaracao["Resource"])
+    modelos = ("nova-2-lite", "mistral-large-3", "titan-embed-text-v2")
+    assert all(any(m in json.dumps(r) for m in modelos) for r in declaracao["Resource"])
+    assert all(any(m in json.dumps(r) for r in declaracao["Resource"]) for m in modelos)
 
 
 def test_cloudfront_entrega_a_api_sem_cache_e_so_em_https(recursos):
@@ -214,7 +216,7 @@ def test_worker_sem_load_balancer_com_a_imagem_da_api(recursos):
     assert "PortMappings" not in definicao or not definicao["PortMappings"]
     # vazio é a AWS de verdade; sem ele, a app procuraria o emulador
     assert ambiente(recursos, "worker")["FILA_ENDPOINT"] == ""
-    assert {"GOOGLE_API_KEY", "PGPASSWORD"} <= {s["Name"] for s in definicao["Secrets"]}
+    assert {"TAVILY_API_KEY", "PGPASSWORD"} <= {s["Name"] for s in definicao["Secrets"]}
     # o banco abre a porta para a API e para o worker
     [banco] = do_tipo(recursos, "AWS::RDS::DBInstance")
     [grupo_do_banco] = banco["VPCSecurityGroups"]
@@ -339,17 +341,14 @@ def test_lambdas_da_trilha_com_menor_privilegio(recursos):
         return {a for d in declaracoes(recursos, role) for a in acoes(d)} - {"sqs:SendMessage"}  # a DLQ
 
     assert permissoes(TRILHA) == {"dynamodb:PutItem"}  # grava item novo; não lê, não altera, não apaga
-    assert permissoes(JUIZ) == {
-        "events:PutEvents",
-        "secretsmanager:GetSecretValue",
-        "secretsmanager:DescribeSecret",
-        "bedrock:InvokeModel",
-    }
+    assert permissoes(JUIZ) == {"events:PutEvents", "bedrock:InvokeModel"}  # sem segredo: só a role da Lambda
     role = funcao(recursos, JUIZ)["Role"]["Fn::GetAtt"][0]
     [bedrock] = [d for d in declaracoes(recursos, role) if "bedrock:InvokeModel" in acoes(d)]
-    assert all("nova-pro-v1:0" in json.dumps(r) for r in _lista(bedrock["Resource"]))  # só a reserva do juiz
-    # a chave do Gemini é lida na partida: nunca no template
-    assert "GOOGLE_API_KEY" not in funcao(recursos, JUIZ)["Environment"]["Variables"]
+    modelos = [json.dumps(r) for r in _lista(bedrock["Resource"])]  # só o juiz e a reserva
+    assert len(modelos) == 2 and "qwen3-235b" in modelos[0] and "glm-4.7" in modelos[1]
+    ambiente = funcao(recursos, JUIZ)["Environment"]["Variables"]
+    assert ambiente["MODELO_JUIZ"] == "bedrock_converse:qwen.qwen3-235b-a22b-2507-v1:0"
+    assert ambiente["RESERVA_JUIZ"] == "bedrock_converse:zai.glm-4.7"
 
 
 @pytest.mark.parametrize("nome", ["web", "worker"])

@@ -190,7 +190,7 @@ async def test_grafo_com_especialistas_remotos_pausa_e_retoma(
 def com_uso(mensagem: AIMessage) -> AIMessage:
     """Com uso e modelo, para a chamada entrar no consumo."""
     mensagem.usage_metadata = {"input_tokens": 1000, "output_tokens": 100, "total_tokens": 1100}
-    mensagem.response_metadata = {"model_name": "gemini-3.5-flash-lite"}
+    mensagem.response_metadata = {"model_name": "global.amazon.nova-2-lite-v1:0"}
     return mensagem
 
 
@@ -257,7 +257,9 @@ async def test_pedido_repetido_nao_avisa_de_novo(transporte, filas, worker):
         await transporte.pedir(pedido, repetidos.append)
 
     assert [a["passo"]["etapa"] for a in primeiros if "passo" in a] == ["ferramenta", "resultado"]
-    assert primeiros[-1]["consumo"]["gemini-3.5-flash-lite"]["input_tokens"] == 2000  # por último, as duas chamadas
+    assert (
+        primeiros[-1]["consumo"]["global.amazon.nova-2-lite-v1:0"]["input_tokens"] == 2000
+    )  # por último, as duas chamadas
     assert repetidos == []
 
 

@@ -8,9 +8,10 @@ from typing import Any
 
 from botocore.config import Config
 from langchain.chat_models import init_chat_model
+from langchain_aws import BedrockEmbeddings
+from langchain_core.embeddings import Embeddings
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langchain_tavily import TavilySearch
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
@@ -30,6 +31,8 @@ from copiloto.memoria.persistencia import abrir_persistencia
 from copiloto.memoria.registro import RegistroDeAcoes, abrir_registro
 
 log = logging.getLogger(__name__)
+# em INFO, uma linha por embedding com os metadados da resposta: 20 linhas numa conversa curta
+logging.getLogger("langchain_aws.embeddings.bedrock").setLevel(logging.WARNING)
 
 
 @dataclass(frozen=True)
@@ -57,32 +60,32 @@ class Recursos:
     ferramentas: dict[str, BaseTool]  # as do servidor MCP do banco, com o cliente da sessão
 
 
-def criar_modelo(nome: str, cfg: Configuracoes, **extra: Any) -> BaseChatModel | None:
-    """None quando falta a chave do provedor."""
-    if nome.startswith("bedrock_converse:"):
-        return init_chat_model(
-            nome, max_tokens=8192, config=Config(retries={"total_max_attempts": 1, "mode": "standard"}), **extra
-        )
-    # max_retries=1 é "sem retentativa" no SDK do Google: o modelo sem cota passa a vez ao próximo na hora
+def criar_modelo(nome: str, **extra: Any) -> BaseChatModel:
+    """Um modelo do Bedrock (`bedrock_converse:<id>`), com as credenciais da AWS: a role da tarefa ou o `aws login`.
+
+    Sem retentativa no SDK: o modelo que falha (limite, alta demanda) passa a vez ao próximo da fila na hora.
+    """
     return init_chat_model(
-        nome, google_api_key=cfg.google_api_key.get_secret_value(), max_retries=1, timeout=60, **extra
+        nome, max_tokens=8192, config=Config(retries={"total_max_attempts": 1, "mode": "standard"}), **extra
     )
 
 
 def criar_modelos(cfg: Configuracoes) -> list[BaseChatModel]:
-    """O principal e as reservas, na ordem em que são tentados; fica fora quem não tem chave."""
+    """O principal e as reservas, na ordem em que são tentados."""
     nomes = [cfg.modelo, *filter(None, (n.strip() for n in cfg.modelos_reserva.split(",")))]
     log.info("Fila de modelos: %s.", " > ".join(nomes))
-    return [m for nome in nomes if (m := criar_modelo(nome, cfg))]
+    return [criar_modelo(nome) for nome in nomes]
+
+
+def criar_embeddings(cfg: Configuracoes) -> Embeddings:
+    """Os embeddings da memória e da base de conhecimento, pelo Bedrock (o Titan v2, por padrão)."""
+    return BedrockEmbeddings(model_id=cfg.modelo_embeddings, model_kwargs={"dimensions": cfg.dimensoes_embeddings})
 
 
 @asynccontextmanager
 async def abrir_recursos(cfg: Configuracoes) -> AsyncIterator[Recursos]:
-    chave = cfg.google_api_key.get_secret_value()
     modelo, *reservas = criar_modelos(cfg)
-    embeddings = GoogleGenerativeAIEmbeddings(
-        model=cfg.modelo_embeddings, google_api_key=chave, output_dimensionality=cfg.dimensoes_embeddings
-    )
+    embeddings = criar_embeddings(cfg)
     busca_web = (
         TavilySearch(max_results=3, tavily_api_key=cfg.tavily_api_key.get_secret_value())
         if cfg.tavily_api_key

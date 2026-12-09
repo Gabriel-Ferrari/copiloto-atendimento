@@ -21,8 +21,10 @@ import { AMBIENTE_DO_RASTREIO, ligarRastreio } from './rastreio';
  */
 export const PERFIL_BEDROCK = 'global.amazon.nova-2-lite-v1:0';
 const MODELO_BASE = 'amazon.nova-2-lite-v1:0';
-/** O primeiro reserva da fila de modelos (`modelos_reserva` em config.py), sem perfil: chamado na própria Região. */
+/** O reserva da fila de modelos (`modelos_reserva` em config.py), sem perfil: chamado na própria Região. */
 export const RESERVA_BEDROCK = 'mistral.mistral-large-3-675b-instruct';
+/** Os embeddings da memória e da base (`modelo_embeddings` em config.py), também na própria Região. */
+export const MODELO_EMBEDDINGS = 'amazon.titan-embed-text-v2:0';
 
 /**
  * Criado à mão antes do primeiro deploy, com as chaves do .env (passo a passo no README).
@@ -90,7 +92,6 @@ export class Api extends Construct {
         };
         // Lidos do Secrets Manager quando a tarefa sobe: não aparecem no template nem no console do ECS.
         this.segredosComuns = {
-            GOOGLE_API_KEY: ecs.Secret.fromSecretsManager(chaves, 'GOOGLE_API_KEY'),
             TAVILY_API_KEY: ecs.Secret.fromSecretsManager(chaves, 'TAVILY_API_KEY'),
             PGHOST: ecs.Secret.fromSecretsManager(credenciaisDoBanco, 'host'),
             PGPORT: ecs.Secret.fromSecretsManager(credenciaisDoBanco, 'port'),
@@ -129,7 +130,7 @@ export class Api extends Construct {
                 },
                 secrets: this.segredosComuns,
             },
-            // Sem NAT, a tarefa precisa de IP público para chegar ao ECR, ao Bedrock e ao Gemini.
+            // Sem NAT, a tarefa precisa de IP público para chegar ao ECR, ao Bedrock e à busca na web.
             assignPublicIp: true,
             taskSubnets: { subnetType: ec2.SubnetType.PUBLIC },
             circuitBreaker: { rollback: true }, // deploy que não fica saudável volta sozinho
@@ -149,8 +150,8 @@ export class Api extends Construct {
             remoto.filas.topico.grantPublish(this.servico.taskDefinition.taskRole);
         }
 
-        // Só o Nova, pelo perfil global, e o Mistral reserva. O perfil pode mandar o pedido para outra Região,
-        // por isso o modelo base do Nova vai com Região curinga; o Mistral roda na Região da stack.
+        // Só o Nova, pelo perfil global, o Mistral reserva e o Titan dos embeddings. O perfil pode mandar o pedido
+        // para outra Região, por isso o modelo base do Nova vai com Região curinga; os outros rodam na da stack.
         this.bedrock = new iam.Policy(this, 'Bedrock', {
             statements: [
                 new iam.PolicyStatement({
@@ -159,6 +160,7 @@ export class Api extends Construct {
                         `arn:aws:bedrock:${stack.region}:${stack.account}:inference-profile/${PERFIL_BEDROCK}`,
                         `arn:aws:bedrock:*::foundation-model/${MODELO_BASE}*`,
                         `arn:aws:bedrock:${stack.region}::foundation-model/${RESERVA_BEDROCK}`,
+                        `arn:aws:bedrock:${stack.region}::foundation-model/${MODELO_EMBEDDINGS}`,
                     ],
                 }),
             ],

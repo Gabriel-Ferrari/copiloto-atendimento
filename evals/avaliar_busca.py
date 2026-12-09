@@ -12,36 +12,25 @@ from pathlib import Path
 
 from langchain_aws import BedrockEmbeddings
 from langchain_core.embeddings import Embeddings
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langgraph.store.memory import InMemoryStore
 
-from copiloto.config import Configuracoes
 from copiloto.memoria.conhecimento import NS, carregar_conhecimento
 
 CASOS = Path(__file__).with_name("busca.jsonl")
 
 
-def candidatos(cfg: Configuracoes) -> dict[str, tuple[Embeddings, int]]:
-    google = cfg.google_api_key.get_secret_value()
+def candidatos() -> dict[str, tuple[Embeddings, int]]:
     titan = "amazon.titan-embed-text-v2:0"
     return {
-        "gemini-embedding-001 (768)": (
-            GoogleGenerativeAIEmbeddings(
-                model="gemini-embedding-001", google_api_key=google, output_dimensionality=768
-            ),
-            768,
-        ),
-        **{
-            f"titan-embed-text-v2 ({d})": (BedrockEmbeddings(model_id=titan, model_kwargs={"dimensions": d}), d)
-            for d in (1024, 512, 256)
-        },
+        f"titan-embed-text-v2 ({d})": (BedrockEmbeddings(model_id=titan, model_kwargs={"dimensions": d}), d)
+        for d in (1024, 512, 256)
     }
 
 
 async def main() -> None:
     casos = [json.loads(linha) for linha in CASOS.read_text(encoding="utf-8").splitlines() if linha.strip()]
     print(f"Casos: {len(casos)}.\n")
-    for nome, (embeddings, dims) in candidatos(Configuracoes()).items():
+    for nome, (embeddings, dims) in candidatos().items():
         store = InMemoryStore(index={"embed": embeddings, "dims": dims})
         await carregar_conhecimento(store)
         no_topo = entre_3 = 0

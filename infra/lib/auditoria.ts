@@ -7,17 +7,17 @@ import * as targets from 'aws-cdk-lib/aws-events-targets';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
-import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import { Construct } from 'constructs';
-import { Api, SEGREDO_CHAVES } from './api';
+import { Api } from './api';
 
 /**
- * O juiz da Lambda: o mais certeiro na calibração (evals/juiz_casos.jsonl, 12 casos sem erro de 12). Quando a cota
- * grátis do dia acaba, julga a reserva: o Nova Pro, o melhor do Bedrock (8 de 12, veredito certo nos 12; o Mistral
- * Large 3 fez 5). Ele só roda pelo perfil `us.`, que manda o pedido a us-east-1, us-east-2 ou us-west-2.
+ * O juiz da Lambda, de outra família que o copiloto (o Nova), para não favorecer o próprio estilo. Na calibração
+ * (evals/juiz_casos.jsonl, 3 rodadas), o Qwen3 235B foi o mais certeiro do Bedrock: 7 ou 8 casos sem erro de 12, e o
+ * veredito certo em 11. Se ele falhar (limite, alta demanda), julga a reserva, o GLM 4.7 (6 a 8 de 12, veredito em
+ * 10). O Nova Pro fez 5 ou 6 e saiu do formato num caso. Os dois rodam na Região da stack, sem perfil.
  */
-export const MODELO_JUIZ = 'google_genai:gemini-4-hydrogen';
-const PERFIL_RESERVA_JUIZ = 'us.amazon.nova-pro-v1:0';
+export const MODELO_JUIZ = 'qwen.qwen3-235b-a22b-2507-v1:0';
+const RESERVA_JUIZ = 'zai.glm-4.7';
 
 export interface AuditoriaProps {
     readonly api: Api;
@@ -57,10 +57,9 @@ export class Auditoria extends Construct {
             memorySize: 1024, // o langchain inteiro carrega na partida
             timeout: cdk.Duration.minutes(2), // o modelo com até 3 tentativas
             environment: {
-                MODELO_JUIZ,
-                RESERVA_JUIZ: `bedrock_converse:${PERFIL_RESERVA_JUIZ}`,
+                MODELO_JUIZ: `bedrock_converse:${MODELO_JUIZ}`,
+                RESERVA_JUIZ: `bedrock_converse:${RESERVA_JUIZ}`,
                 EVENTOS_BARRAMENTO: this.barramento.eventBusName,
-                SEGREDO_CHAVES, // a chave do Gemini é lida na partida, fora do template
             },
         });
 
@@ -77,22 +76,20 @@ export class Auditoria extends Construct {
             targets: [new targets.LambdaFunction(this.juiz)],
         });
 
-        // Menor privilégio: a API publica, a gravação só grava item novo, o juiz publica o julgamento, lê a chave e
-        // chama só o Nova Pro de reserva.
+        // Menor privilégio: a API publica, a gravação só grava item novo, o juiz publica o julgamento e chama só os
+        // dois modelos dele.
         const papelDaApi = api.servico.taskDefinition.taskRole;
         this.barramento.grantPutEventsTo(papelDaApi);
         api.servico.taskDefinition.defaultContainer!.addEnvironment('EVENTOS_BARRAMENTO', this.barramento.eventBusName);
         this.tabela.grant(this.trilha, 'dynamodb:PutItem');
         this.barramento.grantPutEventsTo(this.juiz);
-        secretsmanager.Secret.fromSecretNameV2(this, 'Chaves', SEGREDO_CHAVES).grantRead(this.juiz);
         const stack = cdk.Stack.of(this);
         this.juiz.addToRolePolicy(
             new iam.PolicyStatement({
                 actions: ['bedrock:InvokeModel'],
-                resources: [
-                    `arn:aws:bedrock:${stack.region}:${stack.account}:inference-profile/${PERFIL_RESERVA_JUIZ}`,
-                    `arn:aws:bedrock:*::foundation-model/${PERFIL_RESERVA_JUIZ.replace('us.', '')}`,
-                ],
+                resources: [MODELO_JUIZ, RESERVA_JUIZ].map(
+                    (modelo) => `arn:aws:bedrock:${stack.region}::foundation-model/${modelo}`,
+                ),
             }),
         );
     }

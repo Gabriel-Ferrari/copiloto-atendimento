@@ -58,19 +58,15 @@ def criar_servidor(banco: Banco, registro: RegistroDeAcoes) -> FastMCP:
 
 async def _servir(http: bool) -> None:
     from dotenv import load_dotenv
-    from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
     from copiloto.config import Configuracoes
     from copiloto.dados.banco_postgres import abrir_banco
+    from copiloto.dependencias import criar_embeddings
     from copiloto.memoria.persistencia import abrir_persistencia
 
     load_dotenv()
     cfg = Configuracoes()
-    embeddings = GoogleGenerativeAIEmbeddings(
-        model=cfg.modelo_embeddings,
-        google_api_key=cfg.google_api_key.get_secret_value(),
-        output_dimensionality=cfg.dimensoes_embeddings,
-    )
+    embeddings = criar_embeddings(cfg)
     # sem DATABASE_URL, banco e registro ficam na memória deste processo, separados dos da API
     async with abrir_persistencia(cfg.database_url, embeddings, cfg.dimensoes_embeddings) as (_, store):
         with abrir_banco(cfg.database_url) as banco:

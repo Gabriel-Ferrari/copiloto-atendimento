@@ -143,7 +143,7 @@ class Triagem:
             "empréstimo, financiamento, seguro, consórcio, previdência, câmbio. Também o que não é de banco."
         )
         Categoria = Literal[tuple(opcoes)]
-        # um par por dependência, em vez de um dict com o assunto na chave: esquema fixo, que o Nova e o Gemini seguem
+        # um par por dependência, em vez de um dict com o assunto na chave: esquema fixo, que o Nova e o Mistral seguem
         Dependencia = create_model(
             "Dependencia",
             assunto=(Categoria, Field(description="O assunto que precisa do resultado do outro.")),

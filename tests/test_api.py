@@ -114,7 +114,7 @@ def test_uma_decisao_por_acao(abrir_http):
 def test_consumo_somado_por_atendimento(abrir_http):
     uso = {"input_tokens": 1000, "output_tokens": 100, "total_tokens": 1100}
     respostas = [
-        AIMessage(texto, usage_metadata=uso, response_metadata={"model_name": "gemini-3.5-flash-lite"})
+        AIMessage(texto, usage_metadata=uso, response_metadata={"model_name": "global.amazon.nova-2-lite-v1:0"})
         for texto in ("Ana, bloqueio agora?", "Ana, vou ver o Pix.")
     ]
     with abrir_http(respostas) as http:

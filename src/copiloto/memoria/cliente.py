@@ -22,9 +22,10 @@ from copiloto.dominio import Contexto
 
 log = logging.getLogger(__name__)
 
-# Sem limiar de semelhança: na busca do store (consulta x documento, gemini-embedding-001), "Mudou-se para Curitiba"
-# contra "Mora em São Paulo" dá 0,67 e "Gosta de futebol", sem relação, chega a 0,65. Nenhum corte separa os dois,
-# então os mais próximos vão sempre para o modelo decidir. Custa uma chamada por fato guardado, o que é raro.
+# Sem limiar de semelhança: na busca do store (consulta x documento, Titan v2), "Mudou-se para Curitiba" contra "Mora
+# em São Paulo" dá só 0,23, e "Gosta de futebol", sem relação, 0,14. Um corte que pegue a mudança de cidade passa
+# quase tudo (com o gemini-embedding-001, antes, eram 0,67 e 0,65), então os mais próximos vão sempre para o modelo
+# decidir. Custa uma chamada por fato guardado, o que é raro.
 VIZINHOS = 5
 
 

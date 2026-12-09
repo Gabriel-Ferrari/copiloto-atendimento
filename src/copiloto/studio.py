@@ -6,13 +6,12 @@ No Studio, informe o contexto da execução, por exemplo {"cliente_id": "c-001",
 
 import asyncio
 
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.store.memory import InMemoryStore
 
 from copiloto.config import Configuracoes
 from copiloto.dados.banco_em_memoria import BancoEmMemoria
-from copiloto.dependencias import criar_modelos
+from copiloto.dependencias import criar_embeddings, criar_modelos
 from copiloto.grafo.montagem import montar_grafo
 from copiloto.memoria.conhecimento import carregar_conhecimento
 
@@ -27,11 +26,7 @@ async def grafo() -> CompiledStateGraph:
         if _grafo is None:
             cfg = Configuracoes(database_url=None)
             modelo, *reservas = criar_modelos(cfg)
-            embeddings = GoogleGenerativeAIEmbeddings(
-                model=cfg.modelo_embeddings,
-                google_api_key=cfg.google_api_key.get_secret_value(),
-                output_dimensionality=cfg.dimensoes_embeddings,
-            )
+            embeddings = criar_embeddings(cfg)
             store = InMemoryStore(index={"embed": embeddings, "dims": cfg.dimensoes_embeddings})
             await carregar_conhecimento(store)
             # sem `ferramentas`, as do banco entram sem o protocolo MCP no meio: o Studio mostra o grafo, não o MCP

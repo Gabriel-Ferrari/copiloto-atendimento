@@ -85,7 +85,7 @@ def test_juiz_publica_o_julgamento_e_as_metricas(aws, monkeypatch, capsys):
         proximo_passo=True,
         motivo="Não reconhece a perda do cartão.",
     )
-    # o Gemini sem cota passou a vez: quem julgou foi a reserva, e a trilha mostra isso
+    # o juiz falhou (limite do Bedrock) e passou a vez: quem julgou foi a reserva, e a trilha mostra isso
     monkeypatch.setattr(juiz, "juiz", lambda: RunnableLambda(lambda _: (sem_acolher, "bedrock_converse:reserva")))
 
     juiz.handler(evento("revisao.registrada", REVISAO, "ev-9"), None)

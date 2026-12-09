@@ -14,7 +14,7 @@ Duas fontes:
 
     uv run python evals/avaliar_respostas.py
     uv run python evals/avaliar_respostas.py --casos
-    uv run python evals/avaliar_respostas.py --limite 40 --modelo google_genai:gemini-3.6-flash
+    uv run python evals/avaliar_respostas.py --limite 40 --modelo bedrock_converse:zai.glm-4.7
 """
 
 import argparse
@@ -26,11 +26,10 @@ from pathlib import Path
 from typing import Any
 
 from langchain_core.rate_limiters import InMemoryRateLimiter
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
 from copiloto.agentes.triagem import BOAS_VINDAS, FORA_DO_ESCOPO, SEGURANCA
 from copiloto.config import Configuracoes
-from copiloto.dependencias import criar_modelo
+from copiloto.dependencias import criar_embeddings, criar_modelo
 from copiloto.juiz import CRITERIOS, TOM, Julgamento, concorda, detalhes, mensagens
 from copiloto.memoria.persistencia import abrir_persistencia
 
@@ -81,18 +80,18 @@ async def calibrar(juiz: Any) -> None:
 
 async def main() -> None:
     args = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    # de outra família que o copiloto (o Nova), para o juiz não favorecer o próprio estilo. O Hydrogen acertou os 12
-    # casos rotulados; o Gemini 3.6 Flash, 10, e o Nova Pro, 8 (09/12/2026)
-    args.add_argument("--modelo", default="google_genai:gemini-4-hydrogen", help="o juiz; melhor que seja outro modelo")
+    # de outra família que o copiloto (o Nova), para o juiz não favorecer o próprio estilo. Nos casos rotulados, em 3
+    # rodadas: Qwen3 235B 7 ou 8 sem erro de 12, GLM 4.7 de 6 a 8, Nova Pro 5 ou 6 (09/12/2026; infra/lib/auditoria.ts)
+    juiz = "bedrock_converse:qwen.qwen3-235b-a22b-2507-v1:0"
+    args.add_argument("--modelo", default=juiz, help="o juiz; melhor que seja de outra família que o copiloto")
     args.add_argument("--limite", type=int, default=15, help="quantas revisões, das mais recentes")
-    args.add_argument("--rpm", type=float, default=4, help="chamadas por minuto (o Flash gratuito aceita 5)")
+    args.add_argument("--rpm", type=float, default=12, help="chamadas por minuto, com folga no limite do Bedrock")
     args.add_argument("--casos", action="store_true", help="julga os casos rotulados, em vez das revisões")
     opcoes = args.parse_args()
 
     cfg = Configuracoes()
     ritmo = InMemoryRateLimiter(requests_per_second=opcoes.rpm / 60, check_every_n_seconds=0.5, max_bucket_size=1)
-    if (modelo := criar_modelo(opcoes.modelo, cfg, rate_limiter=ritmo)) is None:
-        raise SystemExit(f"Falta a chave do provedor de {opcoes.modelo} no .env.")
+    modelo = criar_modelo(opcoes.modelo, rate_limiter=ritmo)
     # o modelo do juiz vem sem retentativa (é o padrão da fila do copiloto); aqui, um 503 de alta demanda espera e tenta
     juiz = modelo.with_structured_output(Julgamento).with_retry(stop_after_attempt=3)
     if opcoes.casos:
@@ -101,12 +100,8 @@ async def main() -> None:
 
     if not cfg.database_url:
         raise SystemExit("Ligue o Postgres (DATABASE_URL no .env): as revisões ficam no store dele.")
-    chave = cfg.google_api_key.get_secret_value()
     # o store pede os embeddings para abrir, mas listar as revisões não gera nenhum
-    embeddings = GoogleGenerativeAIEmbeddings(
-        model=cfg.modelo_embeddings, google_api_key=chave, output_dimensionality=cfg.dimensoes_embeddings
-    )
-    async with abrir_persistencia(cfg.database_url, embeddings, cfg.dimensoes_embeddings) as (_, store):
+    async with abrir_persistencia(cfg.database_url, criar_embeddings(cfg), cfg.dimensoes_embeddings) as (_, store):
         itens = await store.asearch(("atendentes",), limit=1000)
     itens = sorted((i for i in itens if i.namespace[-1] == "feedback"), key=lambda i: i.updated_at, reverse=True)
     revisoes = [i.value for i in itens]

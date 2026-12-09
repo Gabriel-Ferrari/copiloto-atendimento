@@ -61,8 +61,8 @@ export class Worker extends Construct {
         this.servico = new ecs.FargateService(this, 'Servico', {
             cluster: api.servico.cluster,
             taskDefinition: tarefa,
-            // Sem NAT, como a API: o IP público leva ao SQS, ao Bedrock e ao Gemini. Nada entra por ele (sem regra de
-            // entrada no security group).
+            // Sem NAT, como a API: o IP público leva ao SQS, ao Bedrock e à busca na web. Nada entra por ele
+            // (sem regra de entrada no security group).
             assignPublicIp: true,
             vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
             minHealthyPercent: 100, // no deploy, a tarefa nova sobe antes de a antiga parar de ler as filas
