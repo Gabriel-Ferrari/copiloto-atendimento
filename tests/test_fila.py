@@ -14,6 +14,10 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 from moto import mock_aws
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from copiloto.agentes.especialistas import criar_agente, especialistas_do_banco
 from copiloto.api.eventos import executar, pendencia, retomada
@@ -24,6 +28,7 @@ from copiloto.fila.transporte import Transporte, criar_filas, pedido_para_json
 from copiloto.fila.worker import RESPOSTAS, Worker
 from copiloto.grafo import montagem
 from copiloto.memoria.registro import RegistroNoStore
+from copiloto.rastreio import tracer
 
 from .conftest import chamada, modelo
 
@@ -99,6 +104,28 @@ async def test_worker_responde_na_correlacao_e_apaga_a_mensagem(transporte, fila
     assert resposta["parte"]["texto"] == "Ana, seu saldo é R$ 2.350,00."
     assert await transporte.guardada("t1:conta:tarefa:0") == resposta  # o nó que rodar de novo lê daqui
     assert mensagens(transporte.sqs, filas["conta"]) == []
+
+
+@pytest.fixture(scope="module")
+def spans() -> InMemorySpanExporter:
+    exportador = InMemorySpanExporter()
+    provedor = TracerProvider()
+    provedor.add_span_processor(SimpleSpanProcessor(exportador))
+    trace.set_tracer_provider(provedor)  # o global vale para o processo todo; só este teste o liga
+    return exportador
+
+
+async def test_worker_continua_o_trace_da_api(transporte, filas, worker, spans):
+    w = worker(AIMessage("Ana, seu saldo é R$ 2.350,00."))
+    rodada = asyncio.create_task(w.rodada(filas["conta"]))  # criada fora do span da API: o contexto vai no pedido
+    with tracer.start_as_current_span("POST /api/atendimentos/{id}/mensagens") as api:
+        await transporte.pedir(corpo("conta", "Qual meu saldo?"))
+    await rodada
+
+    [especialista] = [s for s in spans.get_finished_spans() if s.name == "especialista conta"]
+    assert especialista.context.trace_id == api.get_span_context().trace_id
+    assert especialista.parent.span_id == api.get_span_context().span_id
+    assert especialista.kind == trace.SpanKind.CONSUMER
 
 
 async def test_falha_vai_para_a_dlq_depois_das_tentativas(transporte, filas, worker):

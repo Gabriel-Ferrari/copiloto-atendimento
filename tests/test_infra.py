@@ -47,12 +47,29 @@ def declaracoes_da_role(recursos: dict, nome: str) -> list[dict]:
         for t in do_tipo(recursos, "AWS::ECS::TaskDefinition")
         if any(c["Name"] == nome for c in t["ContainerDefinitions"])
     ]
+    return declaracoes(recursos, role)
+
+
+def declaracoes(recursos: dict, role: str) -> list[dict]:
     return [
         d
         for p in do_tipo(recursos, "AWS::IAM::Policy")
         if {"Ref": role} in p["Roles"]
         for d in p["PolicyDocument"]["Statement"]
     ]
+
+
+def filas_nomeadas(recursos: dict) -> list[str]:
+    """As filas dos especialistas e as DLQs delas; as DLQs das Lambdas da trilha não têm nome fixo."""
+    return [i for i in ids_do_tipo(recursos, "AWS::SQS::Queue") if "QueueName" in recursos[i]["Properties"]]
+
+
+def funcao(recursos: dict, handler: str) -> dict:
+    """A Lambda que roda o `handler` na imagem da API."""
+    [f] = [
+        p for p in do_tipo(recursos, "AWS::Lambda::Function") if p.get("ImageConfig", {}).get("Command") == [handler]
+    ]
+    return f
 
 
 def acoes(declaracao: dict) -> list[str]:
@@ -104,13 +121,8 @@ def test_health_check_na_rota_que_nao_chama_o_modelo(recursos):
 
 
 def test_bedrock_so_para_o_modelo_principal_e_o_reserva(recursos):
-    politicas = [
-        d
-        for p in do_tipo(recursos, "AWS::IAM::Policy")
-        for d in p["PolicyDocument"]["Statement"]
-        if "bedrock:InvokeModel" in d["Action"]
-    ]
-    [declaracao] = politicas
+    # a política da API e do worker; o juiz da auditoria tem a dele (test_lambdas_da_trilha_com_menor_privilegio)
+    [declaracao] = [d for d in declaracoes_da_role(recursos, "web") if "bedrock:InvokeModel" in acoes(d)]
     assert "*" not in declaracao["Resource"]
     assert all("nova-2-lite" in json.dumps(r) or "mistral-large-3" in json.dumps(r) for r in declaracao["Resource"])
     assert any("mistral-large-3" in json.dumps(r) for r in declaracao["Resource"])
@@ -144,7 +156,7 @@ def test_logs_com_prazo_e_painel(recursos):
 
 def test_uma_fila_por_especialista_com_dlq_e_redrive(recursos):
     assert ASSUNTOS, "a lista de especialistas mudou de formato: atualize a regex"
-    filas = {recursos[i]["Properties"]["QueueName"]: i for i in ids_do_tipo(recursos, "AWS::SQS::Queue")}
+    filas = {recursos[i]["Properties"]["QueueName"]: i for i in filas_nomeadas(recursos)}
     # os nomes são o contrato com o worker, que acha a fila pelo FILA_PREFIXO
     assert set(filas) == {f"copiloto-{a}" for a in ASSUNTOS} | {f"copiloto-{a}-dlq" for a in ASSUNTOS}
     for assunto in ASSUNTOS:
@@ -161,7 +173,7 @@ def test_uma_fila_por_especialista_com_dlq_e_redrive(recursos):
 def test_topico_entrega_cada_assunto_so_na_sua_fila(recursos):
     [topico] = ids_do_tipo(recursos, "AWS::SNS::Topic")
     assert recursos[topico]["Properties"]["TopicName"] == "copiloto-pedidos"
-    nome_da_fila = {i: recursos[i]["Properties"]["QueueName"] for i in ids_do_tipo(recursos, "AWS::SQS::Queue")}
+    nome_da_fila = {i: recursos[i]["Properties"]["QueueName"] for i in filas_nomeadas(recursos)}
     inscricoes = do_tipo(recursos, "AWS::SNS::Subscription")
     assert len(inscricoes) == len(ASSUNTOS)
     for inscricao in inscricoes:
@@ -250,11 +262,7 @@ def test_api_so_publica_no_topico_e_o_worker_so_consome(recursos):
         "sqs:GetQueueUrl",
         "sqs:GetQueueAttributes",
     }
-    filas = {
-        i
-        for i in ids_do_tipo(recursos, "AWS::SQS::Queue")
-        if not recursos[i]["Properties"]["QueueName"].endswith("-dlq")
-    }
+    filas = {i for i in filas_nomeadas(recursos) if not recursos[i]["Properties"]["QueueName"].endswith("-dlq")}
     assert {r["Fn::GetAtt"][0] for d in sqs for r in d["Resource"]} == filas
     assert not any(a.startswith("sns:") for d in do_worker for a in acoes(d))
     # o Bedrock é a mesma política da API, presa às duas roles
@@ -262,7 +270,7 @@ def test_api_so_publica_no_topico_e_o_worker_so_consome(recursos):
 
 
 def test_registro_de_acoes_no_dynamodb_com_menor_privilegio(recursos):
-    [tabela_id] = ids_do_tipo(recursos, "AWS::DynamoDB::Table")
+    [tabela_id] = [i for i in ids_do_tipo(recursos, "AWS::DynamoDB::Table") if "Acoes" in i]
     tabela = recursos[tabela_id]["Properties"]
     # as chaves que o registro.py usa na escrita condicional
     assert tabela["KeySchema"] == [
@@ -297,3 +305,63 @@ def test_alarme_quando_a_dlq_recebe_pedido(recursos):
         if "MetricStat" in m
     }
     assert {recursos[f]["Properties"]["QueueName"] for f in filas} == {f"copiloto-{a}-dlq" for a in ASSUNTOS}
+
+
+TRILHA, JUIZ = "copiloto.lambdas.trilha.handler", "copiloto.lambdas.juiz.handler"
+
+
+def test_trilha_de_auditoria_pelo_barramento(recursos):
+    [barramento] = ids_do_tipo(recursos, "AWS::Events::EventBus")
+    regras = do_tipo(recursos, "AWS::Events::Rule")
+    assert all(r["EventBusName"] == {"Ref": barramento} for r in regras)
+    padroes = [r["EventPattern"] for r in regras]
+    assert {"source": ["copiloto"]} in padroes  # tudo para a trilha
+    # para o juiz, só a revisão que passou pelo modelo
+    assert {"source": ["copiloto"], "detail-type": ["revisao.registrada"], "detail": {"julgar": [True]}} in padroes
+    # quem publica é a API; o worker não
+    assert ambiente(recursos)["EVENTOS_BARRAMENTO"] == {"Ref": barramento}
+    assert any("events:PutEvents" in acoes(d) for d in declaracoes_da_role(recursos, "web"))
+    assert not any("events:PutEvents" in acoes(d) for d in declaracoes_da_role(recursos, "worker"))
+
+
+def test_lambdas_na_imagem_da_api_com_dlq(recursos):
+    imagem = conteiner(recursos)["Image"]
+    for handler in (TRILHA, JUIZ):
+        f = funcao(recursos, handler)
+        assert f["Code"]["ImageUri"] == imagem  # a mesma imagem, publicada uma vez
+        assert f["ImageConfig"]["EntryPoint"] == ["python", "-m", "awslambdaric"]
+        assert "DeadLetterConfig" in f  # evento que falha nas tentativas não some
+
+
+def test_lambdas_da_trilha_com_menor_privilegio(recursos):
+    def permissoes(handler: str) -> set[str]:
+        role = funcao(recursos, handler)["Role"]["Fn::GetAtt"][0]
+        return {a for d in declaracoes(recursos, role) for a in acoes(d)} - {"sqs:SendMessage"}  # a DLQ
+
+    assert permissoes(TRILHA) == {"dynamodb:PutItem"}  # grava item novo; não lê, não altera, não apaga
+    assert permissoes(JUIZ) == {
+        "events:PutEvents",
+        "secretsmanager:GetSecretValue",
+        "secretsmanager:DescribeSecret",
+        "bedrock:InvokeModel",
+    }
+    role = funcao(recursos, JUIZ)["Role"]["Fn::GetAtt"][0]
+    [bedrock] = [d for d in declaracoes(recursos, role) if "bedrock:InvokeModel" in acoes(d)]
+    assert all("nova-pro-v1:0" in json.dumps(r) for r in _lista(bedrock["Resource"]))  # só a reserva do juiz
+    # a chave do Gemini é lida na partida: nunca no template
+    assert "GOOGLE_API_KEY" not in funcao(recursos, JUIZ)["Environment"]["Variables"]
+
+
+@pytest.mark.parametrize("nome", ["web", "worker"])
+def test_coletor_do_rastreio_ao_lado_da_app(recursos, nome):
+    [tarefa] = [
+        t
+        for t in do_tipo(recursos, "AWS::ECS::TaskDefinition")
+        if any(c["Name"] == nome for c in t["ContainerDefinitions"])
+    ]
+    [coletor] = [c for c in tarefa["ContainerDefinitions"] if c["Name"] == "coletor"]
+    assert coletor["Image"].startswith("public.ecr.aws/aws-observability/aws-otel-collector:v")  # versão fixa
+    assert coletor["Essential"] is False  # o coletor caído não derruba a app
+    assert ambiente(recursos, nome)["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://localhost:4318"
+    gerenciadas = recursos[tarefa["TaskRoleArn"]["Fn::GetAtt"][0]]["Properties"]["ManagedPolicyArns"]
+    assert any("AWSXrayWriteOnlyAccess" in json.dumps(g) for g in gerenciadas)

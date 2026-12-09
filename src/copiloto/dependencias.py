@@ -3,7 +3,7 @@
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from botocore.config import Config
@@ -18,6 +18,7 @@ from langgraph.store.base import BaseStore
 
 from copiloto.api.login import LoginGoogle, login_google
 from copiloto.api.teto import SEM_TETO, TetoDiario
+from copiloto.auditoria import Auditoria, AuditoriaNoLog, abrir_auditoria
 from copiloto.config import Configuracoes
 from copiloto.dados.banco_postgres import abrir_banco
 from copiloto.dominio import Banco
@@ -39,6 +40,7 @@ class Dependencias:
     registro: RegistroDeAcoes
     login: LoginGoogle | None = None  # None: sem login, só visitantes
     teto: TetoDiario = SEM_TETO
+    auditoria: Auditoria = field(default_factory=AuditoriaNoLog)  # a trilha: o EventBridge na AWS, o log aqui
 
 
 @dataclass(frozen=True)
@@ -121,4 +123,14 @@ async def abrir_dependencias(cfg: Configuracoes | None = None) -> AsyncIterator[
             log.warning("Sem GOOGLE_CLIENT_ID: API sem login, todos entram como o atendente demo.")
         login = login_google(cfg.google_client_id) if cfg.google_client_id else None
         teto = TetoDiario(cfg.teto_diario_visitantes, cfg.teto_diario_por_atendente)
-        yield Dependencias(grafo=grafo, banco=r.banco, store=r.store, registro=r.registro, login=login, teto=teto)
+        auditoria = abrir_auditoria(cfg.eventos_barramento)
+        log.info("Trilha de auditoria: %s.", cfg.eventos_barramento or "no log")
+        yield Dependencias(
+            grafo=grafo,
+            banco=r.banco,
+            store=r.store,
+            registro=r.registro,
+            login=login,
+            teto=teto,
+            auditoria=auditoria,
+        )

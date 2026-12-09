@@ -39,5 +39,14 @@ services:
       interval: 2s
       retries: 15
 
+  # O rastreio local (`make rastreio`): recebe os spans da API e do worker por OTLP (4318) e mostra os traces em
+  # http://localhost:16686. Na AWS, quem faz esse papel é o X-Ray.
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    profiles: [rastreio]
+    ports:
+      - "16686:16686"
+      - "4318:4318"
+
 volumes:
   dados:

@@ -182,6 +182,13 @@ uso}}`. Só depois vem a `parte` ou a `pausa`.
 - Os avisos só são publicados, nunca guardados. A pausa que volta do Redis na retomada, a resposta do store e a do
   checkpointer chegam sem avisos: nada se repete no painel nem no consumo.
 
+### Rastreio pela fila
+
+O pedido leva o contexto do trace da API no campo `rastreio` (o `traceparent` do W3C), posto no `publicar`. O worker
+abre o span `especialista <assunto>` como filho dele, e as chamadas ao Bedrock dentro do agente ficam debaixo desse
+span. Sem `OTEL_EXPORTER_OTLP_ENDPOINT`, o campo vai vazio e nada muda. No worker, a amostragem só aceita span com pai:
+a leitura das filas, a cada 20 s, não vira trace.
+
 ## Limitações
 
 - **Banco fictício compartilhado só com Postgres:** com `DATABASE_URL`, o banco fica numa tabela (`BancoPostgres`) que

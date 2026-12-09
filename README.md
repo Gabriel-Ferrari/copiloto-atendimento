@@ -308,6 +308,60 @@ vai para a DLQ, com alarme, em vez de sumir.
 um pedido, a trava só vence depois de 300 s, e até lá uma nova tentativa desse pedido é descartada. Os detalhes
 estão em [docs/filas.md](docs/filas.md).
 
+### Trilha de auditoria e juiz assíncrono
+
+**O quê.** A API publica no EventBridge (`EVENTOS_BARRAMENTO`) o que acontece com as ações e as revisões:
+
+| Evento | Quando | O que leva |
+| --- | --- | --- |
+| `acao.proposta` | o especialista pausa para o atendente decidir | especialista, ação e argumentos |
+| `acao.decidida` | o atendente aprova, corrige ou recusa | a decisão, os dados que vão rodar de fato e o motivo da recusa |
+| `acao.executada` | a ação aprovada roda | o resultado, com o protocolo |
+| `revisao.registrada` | o atendente aprova, edita ou descarta a sugestão | pergunta, sugestão, texto enviado, consultas e alertas |
+| `revisao.julgada` | o juiz termina | as falhas por critério, o motivo e se ele concorda com o atendente |
+
+Todo evento leva o atendimento, o cliente, o atendente e o instante. Quem publica é a API, que vê tudo, mesmo quando
+a ação roda num worker: os passos do worker chegam a ela pelo Redis. Duas Lambdas consomem o barramento:
+- **Trilha:** grava cada evento no DynamoDB, com o atendimento na chave de partição e `instante#tipo#id` na de
+  ordenação. A trilha de um atendimento sai em ordem numa consulta só. O evento entregue duas vezes regrava o mesmo
+  item.
+- **Juiz:** só recebe as revisões que passaram pelo modelo (a regra filtra `julgar: true`; as respostas fixas ficam
+  de fora). Roda o mesmo juiz do eval (`copiloto/juiz.py`) e publica `revisao.julgada` de volta no barramento, para a
+  trilha. As métricas saem no formato EMF, uma linha de JSON no log, sem chamada à API do CloudWatch. O painel mostra
+  a concordância com o atendente e as falhas por critério, hora a hora.
+
+As duas rodam na imagem da API, com o `awslambdaric` no lugar do uvicorn: uma imagem só no ECR. Um evento que falha
+nas tentativas da Lambda vai para uma DLQ.
+
+**Por quê.** A trilha responde "quem aprovou o quê, com quais dados" sem depender do checkpoint do grafo, que é
+estado de execução e muda a cada passo. O juiz do eval só via as revisões quando alguém rodava o `make juiz`. Agora
+cada revisão é julgada logo depois, sem atrasar o atendente, e uma queda de qualidade aparece no painel.
+
+**Trade-off.** A publicação não é transacional: se o EventBridge falhar, o atendimento segue e o evento fica só no
+log. Num banco de verdade, uma outbox no Postgres, gravada junto com o checkpoint, garantiria a entrega. O juiz usa o
+Gemini 4 Hydrogen, o único com 12/12 na calibração. Quando a cota grátis do dia acaba, julga a reserva, o Nova Pro do
+Bedrock (8/12, com o veredito certo nos 12), e o julgamento registra qual dos dois julgou. A reserva é menos
+certeira por critério: deixa passar, por exemplo, uma resposta que não acolhe o cliente.
+
+### Rastreio da API ao worker
+
+**O quê.** Com `OTEL_EXPORTER_OTLP_ENDPOINT`, a API e o worker geram spans com o OpenTelemetry:
+- o pedido HTTP (FastAPI), sem o health check do ALB e sem um span por evento do SSE;
+- as chamadas da AWS pelo boto3: Bedrock, SNS, SQS, DynamoDB e EventBridge;
+- o especialista no worker, como filho do span da API. O `traceparent` (W3C) vai dentro do próprio pedido, no campo
+  `rastreio`.
+
+Na AWS, um coletor do ADOT roda ao lado da API e do worker, na mesma tarefa, e manda os spans ao X-Ray. Os IDs de
+trace saem no formato que o X-Ray aceita (`AwsXRayIdGenerator`). No uso local, o `make rastreio` sobe um Jaeger.
+
+**Por quê.** Com as filas, um atendimento passa por dois processos, e o tempo se perde entre eles. Um trace só mostra
+onde ele foi gasto: no modelo, na ferramenta ou esperando o worker.
+
+**Trade-off.** O LangSmith já rastreia os prompts e o custo; o X-Ray rastreia a infra. São dois lugares para olhar.
+A propagação automática do SNS e do SQS usaria os atributos da mensagem, e o worker teria de pedi-los na leitura; o
+campo no corpo é explícito e tem teste. Na API, todo pedido vira trace (o X-Ray cobra acima de 100 mil por mês). No
+worker, só o que veio da API: a leitura das filas, a cada 20 s, não vira trace.
+
 ### Custo e teto
 
 - **Fila de modelos:** tudo no Bedrock primeiro. O Amazon Nova 2 Lite responde; quando ele falha (limite, alta
@@ -358,10 +412,13 @@ AWS (marcado no código).
   O markdown fica de fora: o guardrail já o tira antes de a sugestão chegar ao atendente. O relatório cruza o veredito
   com aprovar, editar e descartar.
 - **Calibração do juiz:** `--casos` roda o juiz em 12 rascunhos rotulados (`evals/juiz_casos.jsonl`), cada um com um
-  defeito conhecido ou com nenhum. É assim que se escolhe o juiz e se sabe se dá para confiar nele. Todos acertaram
-  o veredito (boa ou com problema) nos 12. Sem nenhum erro por critério: Gemini 4 Hydrogen 12/12 (o padrão), Gemini
-  3.6 Flash 10/12 e Nova Pro 8/12. Os erros foram o mesmo defeito contado em dois critérios ou, no Nova Pro, um
-  pedido indevido que passou.
+  defeito conhecido ou com nenhum. É assim que se escolhe o juiz e se sabe se dá para confiar nele. Sem nenhum erro
+  por critério: Gemini 4 Hydrogen 12/12 (o padrão), Gemini 3.6 Flash 10/12, Nova Pro 8/12 e Mistral Large 3 5/12.
+  Os três primeiros acertaram o veredito (boa ou com problema) nos 12; o Mistral, em 9. Os erros foram o mesmo
+  defeito contado em dois critérios, um pedido indevido que passou (Nova Pro) ou, no Mistral, falhas de fundamentação
+  e de próximo passo que não existiam, e um jargão e uma falta de acolhimento que passaram.
+- **Juiz em produção:** na AWS, o mesmo juiz julga cada revisão numa Lambda, logo depois da decisão do atendente
+  (veja "Trilha de auditoria e juiz assíncrono").
 
 - **Busca da base:** `evals/avaliar_busca.py` compara modelos de embeddings em 28 perguntas no jeito do cliente
   (`evals/busca.jsonl`), cada uma com o trecho da base que deveria aparecer. A ferramenta devolve 3 trechos, então o
@@ -437,6 +494,13 @@ flowchart LR
     api & worker -. "reserva e embeddings" .-> gemini[Gemini]
     sm["Secrets Manager"] -. "chaves e senha do banco" .-> api & worker
     api & worker -. "logs e métricas" .-> cw["CloudWatch<br/>painel e alarme"]
+    api -- PutEvents --> eb[["EventBridge<br/>barramento da auditoria"]]
+    eb --> trilha["Lambda: trilha"] --> ddbt[("DynamoDB<br/>trilha")]
+    eb -- "revisão" --> juiz["Lambda: juiz"]
+    juiz -. "julgamento" .-> eb
+    juiz -.-> gemini
+    juiz -. "reserva" .-> bedrock
+    api & worker -. "spans, pelo coletor ADOT" .-> xray["X-Ray"]
 ```
 
 Tudo fica em `infra/` (CDK em TypeScript), numa stack só, `Copiloto`:
@@ -447,31 +511,38 @@ Tudo fica em `infra/` (CDK em TypeScript), numa stack só, `Copiloto`:
 - **Rede:** VPC sem NAT Gateway, o item mais caro de uma VPC. As tarefas do Fargate ficam nas subnets públicas, com
   IP público, para chegar ao Bedrock, ao Gemini, ao SQS e ao ECR. O ALB, o RDS e o Redis ficam nas isoladas.
 - **Computação:** a API e o worker usam a mesma imagem, com comandos diferentes. O worker não tem load balancer e
-  escala de 1 a 3 tarefas pela soma das mensagens visíveis nas filas.
+  escala de 1 a 3 tarefas pela soma das mensagens visíveis nas filas. As Lambdas da trilha e do juiz também rodam
+  nessa imagem, com o `awslambdaric` de entrada.
+- **Auditoria:** um barramento do EventBridge com duas regras: tudo o que vem do copiloto vai para a Lambda da
+  trilha, e as revisões que passaram pelo modelo vão para a do juiz. Cada Lambda tem a sua DLQ.
 - **Filas:** o tópico, as filas, as DLQs e as inscrições com filtro vêm do CDK. A app só acha as filas pelo nome.
   Elas são opcionais: com `-c filas=false`, a stack sobe sem SNS, SQS, Redis e worker, e os especialistas rodam
   dentro da API.
 - **Dados:**
   - RDS Postgres 17 com pgvector: checkpointer, store e o banco fictício;
-  - DynamoDB sob demanda: o registro de ações;
+  - DynamoDB sob demanda: o registro de ações e a trilha de auditoria;
   - um nó do ElastiCache (`cache.t4g.micro`) com Valkey 8, só com TLS e com criptografia em repouso. O nó custa uns
     US$ 9 por mês. O Serverless (uns US$ 6) foi a primeira escolha, mas a criação falhou nesta conta sem motivo
     registrado.
 - **Segredos:** a senha do banco é gerada pelo RDS no Secrets Manager. As chaves do Gemini e da busca na web ficam
-  num segredo criado fora da stack: o valor nunca passa pelo CloudFormation, e o destroy não o apaga.
+  num segredo criado fora da stack: o valor nunca passa pelo CloudFormation, e o destroy não o apaga. A Lambda do
+  juiz lê a chave do Gemini na partida, pelo SDK.
 - **IAM de menor privilégio:** a role da API só publica no tópico. A do worker só consome as filas dos
   especialistas, sem as DLQs. As duas só chamam o Nova 2 Lite, pelo perfil global do Bedrock, e na tabela de ações
-  só leem, gravam uma nova e listam.
+  só leem, gravam uma nova e listam. Só a API publica no barramento. A Lambda da trilha só grava item novo na tabela
+  dela; a do juiz só publica no barramento, lê o segredo das chaves e chama o Nova Pro de reserva.
 - **Observabilidade:** o painel `Copiloto` no CloudWatch mostra pedidos, erros e tempo de resposta (p90) da API,
   as tarefas saudáveis e com problema, o Bedrock (chamadas, limites, tokens, latência), as tarefas, o banco, o SNS
   (publicados, entregues e falhas), as filas, as DLQs, o Redis (CPU do Valkey, memória e conexões) e os avisos dos
-  logs, além das gravações e das ações repetidas barradas no DynamoDB. Os gráficos do SNS, das filas e do Redis só
-  existem com filas. O alarme `copiloto-dlq-com-pedido` dispara
-  com uma mensagem em qualquer DLQ.
+  logs, além das gravações e das ações repetidas barradas no DynamoDB, do juiz (concordância e falhas por critério) e
+  das Lambdas. Os gráficos do SNS, das filas e do Redis só existem com filas. O alarme `copiloto-dlq-com-pedido`
+  dispara com uma mensagem em qualquer DLQ das filas.
+- **Rastreio:** um coletor do ADOT (`aws-otel-collector`, versão fixa) ao lado da API e do worker, na mesma tarefa,
+  manda os spans ao X-Ray. Ele não é essencial: se cair, a app segue no ar, só sem rastreio.
 
 ## Qualidade
 
-- **Testes:** `uv run pytest -q` roda 120 testes com um modelo falso, sem chave e sem custo. O do `BancoPostgres` só
+- **Testes:** `uv run pytest -q` roda 136 testes com um modelo falso, sem chave e sem custo. O do `BancoPostgres` só
   roda com `DATABASE_URL`. Os testes cobrem:
   - o grafo: ondas em paralelo e com dependência, aprovação que segura a onda seguinte, redação que falha ou
     inventa um valor, ação recusada, ação corrigida, ação repetida e a fila de modelos;
@@ -483,9 +554,13 @@ Tudo fica em `infra/` (CDK em TypeScript), numa stack só, `Copiloto`:
   - o servidor MCP: as 10 ferramentas, o cliente da sessão no lugar do que o modelo mandar e a ação sensível pelo
     protocolo;
   - o registro de ações no DynamoDB (moto): a escrita condicional que devolve o primeiro protocolo;
-  - a infraestrutura, no template do `cdk synth` (18 testes): banco, ALB e Redis fora da internet, chaves só no
-    Secrets Manager, IAM do Bedrock, das filas e da tabela de ações, CloudFront sem cache na API, escala e
-    desligamento do worker e alarme da DLQ. Sem o template, esses testes são pulados.
+  - a trilha de auditoria: os eventos de uma ação proposta, corrigida, executada e revisada, a recusa, a resposta
+    fixa que não vai ao juiz, a entrega pelo EventBridge (moto) e as duas Lambdas, com um juiz falso;
+  - o rastreio: o span do especialista no worker é filho do span da API, do outro lado da fila;
+  - a infraestrutura, no template do `cdk synth` (23 testes): banco, ALB e Redis fora da internet, chaves só no
+    Secrets Manager, IAM do Bedrock, das filas, das tabelas e das Lambdas, CloudFront sem cache na API, escala e
+    desligamento do worker, alarme da DLQ, o barramento e as regras da auditoria e o coletor do rastreio. Sem o
+    template, esses testes são pulados.
 - **Lint:** `ruff check` e `ruff format --check` no Python, e `tsc` na infra.
 - **CI:** o GitHub Actions (`.github/workflows/ci.yml`) roda, a cada push, três jobs: lint e testes do Python, build
   do front, e synth da infra seguido de `tests/test_infra.py`. O `make check` roda o mesmo na máquina.
@@ -530,6 +605,17 @@ Para o registro de ações no DynamoDB, como na AWS, passe `TABELA_ACOES=copilot
 nasce no moto. Para ver o que foi gravado:
 `aws dynamodb scan --table-name copiloto-acoes --endpoint-url http://localhost:5000 --region us-east-1`.
 
+### Rastreio e auditoria no uso local (opcional)
+
+```bash
+make rastreio   # Jaeger: traces em http://localhost:16686
+```
+
+Com `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318` no `.env`, a API e o worker mandam spans ao Jaeger. No modo
+com filas, o trace de uma mensagem mostra a API e, debaixo dela, o especialista no worker. Os eventos de auditoria
+vão para o log da API (`Auditoria acao.decidida: {...}`). Com `EVENTOS_BARRAMENTO` no `.env` (o `Barramento` do
+deploy), eles vão ao EventBridge da AWS, e a trilha e o juiz de lá recebem também o que acontece aqui.
+
 ### Servidor MCP do banco (opcional)
 
 ```bash
@@ -566,8 +652,17 @@ vez por conta e Região (`cd infra && npx cdk bootstrap`).
 1. `make segredo` cria ou atualiza o segredo `copiloto/chaves` com as chaves do `.env`, sem mostrá-las.
 2. `make deploy` publica só com visitantes. `make deploy-google` publica com o login do Google, usando o
    `GOOGLE_CLIENT_ID` do `.env`. A primeira vez leva uns 20 minutos, por causa do RDS e do CloudFront.
-3. O deploy mostra o `Endereco` e o `PainelUrl`. Com o login do Google, cadastre o `Endereco` nas origens
-   JavaScript autorizadas do OAuth Client.
+3. O deploy mostra o `Endereco`, o `PainelUrl`, o `Barramento` e a `Trilha`. Com o login do Google, cadastre o
+   `Endereco` nas origens JavaScript autorizadas do OAuth Client.
+
+Para ver a trilha de um atendimento (o ID está na URL da tela):
+
+```bash
+aws dynamodb query --table-name <Trilha> --key-condition-expression "atendimento_id = :a" \
+  --expression-attribute-values '{":a": {"S": "<atendimento>"}}' --query "Items[].tipo.S"
+```
+
+Os traces ficam no console do CloudWatch, em X-Ray traces, filtrados pelo serviço `copiloto-api`.
 4. `make destroy` apaga a stack. O segredo das chaves fica.
 
 O RDS, as duas tarefas do Fargate, o ALB e o ElastiCache cobram por hora, mesmo sem uso. Destrua a stack quando
@@ -583,6 +678,10 @@ worker, e os especialistas rodam dentro da API.
   claim-check.
 - **Concorrência:** o teto diário lê e grava sem atomicidade. O registro de ações também, mas só no store (uso
   local); na AWS, ele usa a escrita condicional do DynamoDB.
+- **Trilha:** a publicação no EventBridge não é transacional; se falhar, o evento fica só no log da API. Uma
+  revisão com mais de 200 KB de consultas vai para a trilha sem elas e não é julgada.
+- **Juiz no Gemini:** o nível gratuito tem cota diária. Quando ela acaba, o Nova Pro julga, com menos acerto por
+  critério; as métricas do painel misturam os dois (o modelo de cada julgamento fica na trilha).
 - **Guardrails:** são regex. Avisam, não bloqueiam, e só pegam números em algarismo.
 - **Apagar um fato** tira o fato da memória, mas o texto pode seguir no histórico da conversa em que foi dito.
 - **Infra de demonstração:** RDS e Redis numa zona só, sem réplica, sem domínio próprio, e uma conexão ao Postgres
@@ -638,10 +737,11 @@ O projeto segue em andamento. O que já foi feito está marcado; o resto não te
 - [x] Worker que trata o SIGTERM: para de ler e termina o que já pegou.
 - [x] Lock por correlação no Redis (`SET NX`), para a visibilidade vencida não chamar o modelo duas vezes.
 - [x] Registro de ações no DynamoDB, com escrita condicional para a idempotência.
-- [ ] Eventos de auditoria (ação proposta, aprovada, recusada, executada) no EventBridge, com uma Lambda que grava a
-      trilha.
-- [ ] Juiz assíncrono: cada revisão julgada logo depois, fora do caminho do atendente.
-- [ ] Tracing com o X-Ray, da API ao worker.
+- [x] Eventos de auditoria (ação proposta, aprovada, recusada, executada) no EventBridge, com uma Lambda que grava a
+      trilha no DynamoDB.
+- [x] Juiz assíncrono: cada revisão julgada logo depois por uma Lambda, fora do caminho do atendente, com a
+      concordância e as falhas por critério no painel.
+- [x] Tracing com o X-Ray, da API ao worker: OpenTelemetry com o coletor do ADOT e o contexto dentro do pedido.
 - [ ] Deploy pelo GitHub Actions com OIDC, sem chave da AWS guardada.
 
 ## Estrutura de pastas
@@ -654,12 +754,16 @@ src/copiloto/
   ferramentas/      ferramentas de cartões, Pix e conta; o servidor MCP e a conexão dos agentes
   fila/             transporte (SNS, SQS e Redis), nó remoto e worker
   grafo/            estado, nós e montagem do StateGraph
+  lambdas/          as Lambdas da trilha de auditoria e do juiz assíncrono
   memoria/          checkpointer e store, fatos do cliente, conhecimento e registro de ações
+  auditoria.py      os eventos da trilha (EventBridge, ou o log no uso local)
   config.py         configurações lidas do .env
   consumo.py        tokens e custo por atendimento
   dependencias.py   raiz de composição
   dominio.py        modelos, Contexto da sessão e o contrato Banco
   guardrails.py     máscara de CPF e cartão e os alertas da revisão
+  juiz.py           o juiz das respostas (LLM-as-judge), do eval e da Lambda
+  rastreio.py       OpenTelemetry: o trace da API ao worker
   studio.py         o grafo para o LangGraph Studio
 web/                front Angular 22 (signals, zoneless, OnPush), SSE por fetch
 infra/              CDK em TypeScript: a stack Copiloto
@@ -668,8 +772,8 @@ tests/              pytest: grafo, API, filas emuladas e o template da infra
 docs/               grafo.md, filas.md e a imagem da tela
 Makefile            atalhos (make help)
 langgraph.json      configuração do langgraph dev (Studio)
-docker-compose.yml  Postgres com pgvector; moto e Redis no perfil filas
-Dockerfile          imagem da API e do worker
+docker-compose.yml  Postgres com pgvector; moto e Redis no perfil filas; Jaeger no perfil rastreio
+Dockerfile          imagem da API, do worker e das Lambdas
 ```
 
 ## Referências

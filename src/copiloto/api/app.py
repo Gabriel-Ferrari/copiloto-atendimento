@@ -12,16 +12,21 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from langchain_core.messages import HumanMessage
 from langgraph.types import Command
 
+from copiloto.agentes.triagem import BOAS_VINDAS, FORA_DO_ESCOPO, SEGURANCA
 from copiloto.api import esquemas as e
 from copiloto.api.eventos import config_do, executar, pendencia, retomada
 from copiloto.api.login import ATENDENTE_DEMO, Atendente, TokenInvalido, visitante
+from copiloto.auditoria import Trilha
 from copiloto.consumo import consumo_do_atendimento
 from copiloto.dependencias import Dependencias, abrir_dependencias
 from copiloto.dominio import Banco, Cliente, ClienteNaoEncontrado, Contexto, SegmentoDesconhecido, no_escopo
+from copiloto.grafo.nos import registro_da_revisao
 from copiloto.guardrails import mascarar
 from copiloto.memoria.cliente import apagar_lembranca, todas_as_lembrancas
+from copiloto.rastreio import ligar_rastreio
 
 NS_ATENDIMENTOS = ("atendimentos",)
+FIXAS = {SEGURANCA, FORA_DO_ESCOPO, BOAS_VINDAS}  # texto pronto, sem modelo: o juiz não julga
 log = logging.getLogger(__name__)
 bearer = HTTPBearer(auto_error=False, description="ID token do Google (Sign in with Google)")
 
@@ -245,7 +250,9 @@ async def enviar_mensagem(
 ) -> AsyncIterable[ServerSentEvent]:
     texto = mascarar(corpo.texto)
     yield ServerSentEvent(data={"autor": "cliente", "texto": texto}, event="mensagem")
+    trilha = Trilha(deps.auditoria, contexto, atendimento_id)
     async for evento in executar(deps.grafo, {"messages": [HumanMessage(texto)]}, contexto, atendimento_id):
+        await trilha.observar(evento.event, evento.data)
         yield evento
 
 
@@ -262,7 +269,10 @@ async def decidir_acoes(
             corrigida = d["edited_action"]
             dados = {"etapa": "editada", "especialista": acao["especialista"], "nome": corrigida["name"]}
             yield ServerSentEvent(data={**dados, "args": corrigida["args"]}, event="passo")
+    trilha = Trilha(deps.auditoria, contexto, atendimento_id)
+    await trilha.decisoes(decisoes)
     async for evento in executar(deps.grafo, Command(resume=retomada(decisoes)), contexto, atendimento_id):
+        await trilha.observar(evento.event, evento.data)
         yield evento
 
 
@@ -273,8 +283,16 @@ async def revisar(
     contexto: Annotated[Contexto, Depends(_esperando("revisao"))],
     deps: Deps,
 ) -> AsyncIterable[ServerSentEvent]:
+    # o estado de antes da decisão: a pergunta, a sugestão e o que os especialistas consultaram
+    registro = registro_da_revisao((await deps.grafo.aget_state(config_do(atendimento_id))).values, corpo.model_dump())
+    trilha = Trilha(deps.auditoria, contexto, atendimento_id)
+    falhou = False
     async for evento in executar(deps.grafo, Command(resume=corpo.model_dump()), contexto, atendimento_id):
+        falhou = falhou or evento.event == "erro"
+        await trilha.observar(evento.event, evento.data)
         yield evento
+    if not falhou:
+        await trilha.revisao(registro, julgar=not FIXAS & set(registro["destinos"]))
 
 
 def criar_app(
@@ -293,3 +311,4 @@ def criar_app(
 
 
 app = criar_app()
+ligar_rastreio("copiloto-api", app)

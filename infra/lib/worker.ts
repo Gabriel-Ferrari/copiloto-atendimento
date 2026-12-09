@@ -10,6 +10,7 @@ import { Api } from './api';
 import { Banco } from './banco';
 import { Filas } from './filas';
 import { Redis } from './redis';
+import { ligarRastreio } from './rastreio';
 
 export interface WorkerProps {
     readonly api: Api;
@@ -75,6 +76,7 @@ export class Worker extends Construct {
         }
         api.bedrock.attachToRole(tarefa.taskRole);
         acoes.permitir(tarefa.taskRole); // as ferramentas dos especialistas rodam aqui
+        ligarRastreio(tarefa, this.logs); // o trace que começou na API continua aqui
         banco.instancia.connections.allowDefaultPortFrom(this.servico, 'Worker');
         redis.conexoes.allowDefaultPortFrom(this.servico, 'Worker');
 

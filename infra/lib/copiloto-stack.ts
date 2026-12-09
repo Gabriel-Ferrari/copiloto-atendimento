@@ -3,6 +3,7 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import { Construct } from 'constructs';
 import { Acoes } from './acoes';
 import { Api } from './api';
+import { Auditoria } from './auditoria';
 import { Banco } from './banco';
 import { Filas } from './filas';
 import { Painel } from './painel';
@@ -46,10 +47,12 @@ export class CopilotoStack extends cdk.Stack {
         const site = new Site(this, 'Site', { api });
         const worker =
             remoto && new Worker(this, 'Worker', { api, acoes, banco, filas: remoto.filas, redis: remoto.redis });
+        const auditoria = new Auditoria(this, 'Auditoria', { api });
         const painel = new Painel(this, 'Painel', {
             api,
             banco,
             acoes,
+            auditoria,
             remoto: remoto && worker && { ...remoto, worker },
         });
 
@@ -59,6 +62,14 @@ export class CopilotoStack extends cdk.Stack {
         });
         new cdk.CfnOutput(this, 'PainelUrl', {
             value: `https://${this.region}.console.aws.amazon.com/cloudwatch/home#dashboards/dashboard/${painel.painel.dashboardName}`,
+        });
+        new cdk.CfnOutput(this, 'Barramento', {
+            value: auditoria.barramento.eventBusName,
+            description: 'Os eventos de auditoria. Com EVENTOS_BARRAMENTO no .env, a API local publica aqui também.',
+        });
+        new cdk.CfnOutput(this, 'Trilha', {
+            value: auditoria.tabela.tableName,
+            description: 'A trilha de auditoria, por atendimento (DynamoDB).',
         });
     }
 }

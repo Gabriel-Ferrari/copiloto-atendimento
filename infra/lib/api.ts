@@ -13,6 +13,7 @@ import { Acoes } from './acoes';
 import { Banco } from './banco';
 import { Filas, PREFIXO } from './filas';
 import { Redis } from './redis';
+import { AMBIENTE_DO_RASTREIO, ligarRastreio } from './rastreio';
 
 /**
  * O Amazon Nova 2 Lite pelo perfil global do Bedrock: qualquer Região comercial atende, com mais vazão.
@@ -85,6 +86,7 @@ export class Api extends Construct {
             // emulador (localhost:5000).
             FILA_ENDPOINT: '',
             ...(remoto && { REDIS_URL: remoto.redis.url, FILA_PREFIXO: PREFIXO }),
+            ...AMBIENTE_DO_RASTREIO, // a API e o worker mandam spans ao coletor da própria tarefa
         };
         // Lidos do Secrets Manager quando a tarefa sobe: não aparecem no template nem no console do ECS.
         this.segredosComuns = {
@@ -140,6 +142,7 @@ export class Api extends Construct {
 
         banco.instancia.connections.allowDefaultPortFrom(this.servico.service, 'API');
         acoes.permitir(this.servico.taskDefinition.taskRole);
+        ligarRastreio(this.servico.taskDefinition, this.logs);
         if (remoto) {
             remoto.redis.conexoes.allowDefaultPortFrom(this.servico.service, 'API');
             // Da fila, a API só publica no tópico: quem publica escolhe o cliente do atendimento, então mais ninguém.

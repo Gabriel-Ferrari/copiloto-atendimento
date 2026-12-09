@@ -39,6 +39,8 @@ class Configuracoes(BaseSettings):
     fila_endpoint: str | None = "http://localhost:5000"  # o emulador (moto) das filas e da tabela; vazio é a AWS
     # o registro de ações no DynamoDB, com escrita condicional; vazio, ele fica no store (Postgres ou memória)
     tabela_acoes: str | None = None
+    # o barramento do EventBridge da trilha de auditoria; vazio, os eventos vão para o log
+    eventos_barramento: str | None = None
     fila_topico: str = "copiloto-pedidos"  # no emulador, o nome; na AWS, o ARN do tópico que o CDK criou
     fila_prefixo: str = "copiloto-"  # a fila de cada assunto é <prefixo><assunto>, com a DLQ <prefixo><assunto>-dlq
     fila_espera_segundos: float = 120  # quanto o nó espera o worker antes de desistir

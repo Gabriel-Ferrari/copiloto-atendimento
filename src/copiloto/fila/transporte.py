@@ -17,6 +17,7 @@ from redis.asyncio import Redis
 from redis.asyncio.cluster import RedisCluster
 
 from copiloto.config import Configuracoes
+from copiloto.rastreio import contexto_atual
 
 TENTATIVAS = 3  # recebimentos de uma mensagem antes de ela ir para a DLQ
 # a cópia no Redis só poupa a ida à fila quando o nó roda de novo; a que vale fica no store do worker
@@ -53,7 +54,7 @@ class Transporte:
         await asyncio.to_thread(
             self.sns.publish,
             TopicArn=self.topico_arn,
-            Message=json.dumps(corpo),
+            Message=json.dumps({**corpo, "rastreio": contexto_atual()}),  # o worker continua o trace da API
             MessageAttributes={"assunto": {"DataType": "String", "StringValue": corpo["assunto"]}},
         )
 

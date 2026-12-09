@@ -1,6 +1,7 @@
 """Nós do grafo. Cada fábrica recebe o que o nó precisa (injeção de dependência) e devolve a função do nó."""
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 from uuid import uuid4
 
@@ -168,6 +169,22 @@ def no_resposta_fixa(modelo_de_texto: str, banco: Banco):
     return resposta_fixa
 
 
+def registro_da_revisao(estado: Mapping[str, Any], decisao: Mapping[str, Any]) -> dict[str, Any]:
+    """O que fica da revisão: a decisão do atendente e o que o juiz precisa para avaliar a sugestão. Guardado no store
+    (o eval) e publicado na trilha de auditoria (o juiz assíncrono), pela API."""
+    acao = decisao["acao"]
+    return {
+        "acao": acao,
+        "destinos": estado["destinos"],
+        "pergunta": estado["messages"][-1].text,
+        "sugestao": estado["sugestao"],
+        "enviado": None if acao == "descartar" else ((decisao.get("texto") or "").strip() or estado["sugestao"]),
+        # o que os especialistas leram: a base do LLM-as-judge para dizer se a sugestão tinha fundamento
+        "consultas": estado.get("consultas", []),
+        "alertas": estado.get("alertas", []),
+    }
+
+
 async def revisao(estado: Estado, runtime: Runtime[Contexto]) -> dict:
     """O atendente aprova, edita ou descarta a sugestão. A decisão vira dado de avaliação (feedback)."""
     decisao = interrupt(
@@ -181,24 +198,11 @@ async def revisao(estado: Estado, runtime: Runtime[Contexto]) -> dict:
         }
     )
     # daqui para baixo só roda depois da decisão do atendente
-    acao = decisao["acao"]
-    enviado = None if acao == "descartar" else ((decisao.get("texto") or "").strip() or estado["sugestao"])
+    registro = registro_da_revisao(estado, decisao)
     await runtime.store.aput(
-        ("atendentes", runtime.context.atendente_id, "feedback"),
-        str(uuid4()),
-        {
-            "acao": acao,
-            "destinos": estado["destinos"],
-            "pergunta": estado["messages"][-1].text,
-            "sugestao": estado["sugestao"],
-            "enviado": enviado,
-            # o que os especialistas leram: a base do LLM-as-judge para dizer se a sugestão tinha fundamento
-            "consultas": estado.get("consultas", []),
-            "alertas": estado.get("alertas", []),
-        },
-        index=False,
+        ("atendentes", runtime.context.atendente_id, "feedback"), str(uuid4()), registro, index=False
     )
     atualizacao: dict = {"sugestao": None}
-    if enviado:
+    if enviado := registro["enviado"]:
         atualizacao["messages"] = [AIMessage(enviado)]
     return atualizacao

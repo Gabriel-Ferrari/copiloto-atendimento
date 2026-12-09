@@ -30,6 +30,7 @@ from copiloto.fila.transporte import Transporte, abrir_transporte, correlacao, c
 from copiloto.grafo.nos import responder
 from copiloto.memoria.cliente import consolidador, ferramenta_lembrar
 from copiloto.memoria.conhecimento import ferramenta_conhecimento
+from copiloto.rastreio import continuar, ligar_rastreio
 
 log = logging.getLogger(__name__)
 RESPOSTAS = ("filas", "respostas")  # no store: correlação → resposta do worker
@@ -152,8 +153,10 @@ class Worker:
             return
 
         async def uma(mensagem: dict[str, Any]) -> None:
+            corpo = json.loads(mensagem["Body"])
             try:
-                await self.atender(json.loads(mensagem["Body"]))
+                with continuar(corpo, f"especialista {corpo['assunto']}"):
+                    await self.atender(corpo)
             except Exception:
                 log.exception("Falha no pedido %s; ele volta para a fila.", mensagem["MessageId"])
                 return
@@ -214,6 +217,7 @@ def main() -> None:
     args = leitor.parse_args()
     load_dotenv()  # o SDK do LangSmith lê LANGSMITH_* do ambiente, não das Configuracoes
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    ligar_rastreio("copiloto-worker")
     assuntos = [a.strip() for a in args.assuntos.split(",")] if args.assuntos else None
     with contextlib.suppress(KeyboardInterrupt):
         asyncio.run(rodar(Configuracoes(), assuntos))

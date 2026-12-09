@@ -5,6 +5,7 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import { Construct } from 'constructs';
 import { Acoes } from './acoes';
 import { Api } from './api';
+import { Auditoria } from './auditoria';
 import { Banco } from './banco';
 import { Filas } from './filas';
 import { Redis } from './redis';
@@ -14,6 +15,7 @@ export interface PainelProps {
     readonly api: Api;
     readonly banco: Banco;
     readonly acoes: Acoes;
+    readonly auditoria: Auditoria;
     /** Filas, Redis e worker: só com os especialistas remotos. */
     readonly remoto?: { readonly filas: Filas; readonly redis: Redis; readonly worker: Worker };
 }
@@ -238,6 +240,47 @@ export class Painel extends Construct {
                         statistic: 'Sum',
                         label: 'ação repetida barrada',
                     }),
+                ],
+            }),
+        );
+
+        // O juiz assíncrono (src/copiloto/lambdas/juiz.py), pelas métricas EMF do log: a concordância com o atendente
+        // (aprovar sem mexer é resposta boa) e quantas sugestões falharam em cada critério. Ao lado, as duas Lambdas.
+        const { trilha, juiz } = props.auditoria;
+        const doJuiz = (metricName: string, statistic: string, label: string) =>
+            new cloudwatch.Metric({ namespace: 'Copiloto/Juiz', metricName, statistic, label, period: cdk.Duration.hours(1) });
+        this.painel.addWidgets(
+            new cloudwatch.GraphWidget({
+                title: 'Juiz: concordância com o atendente (%)',
+                width: largura,
+                left: [
+                    new cloudwatch.MathExpression({
+                        expression: '100 * concorda',
+                        usingMetrics: { concorda: doJuiz('Concorda', 'Average', 'concorda') },
+                        label: 'concordância',
+                        period: cdk.Duration.hours(1),
+                    }),
+                ],
+                leftYAxis: { min: 0, max: 100 },
+            }),
+            new cloudwatch.GraphWidget({
+                title: 'Juiz: sugestões com falha, por critério',
+                width: largura,
+                stacked: true,
+                left: ['fundamentada', 'uma_voz', 'pedidos_indevidos', 'jargoes', 'acolhe', 'proximo_passo'].map((c) =>
+                    doJuiz(`Falha_${c}`, 'Sum', c),
+                ),
+            }),
+            new cloudwatch.GraphWidget({
+                title: 'Lambdas da trilha: execuções e erros',
+                width: largura,
+                left: [
+                    trilha.metricInvocations({ period: CINCO_MIN, label: 'trilha' }),
+                    juiz.metricInvocations({ period: CINCO_MIN, label: 'juiz' }),
+                ],
+                right: [
+                    trilha.metricErrors({ period: CINCO_MIN, label: 'erros da trilha' }),
+                    juiz.metricErrors({ period: CINCO_MIN, label: 'erros do juiz' }),
                 ],
             }),
         );
