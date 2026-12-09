@@ -227,8 +227,9 @@ modelo.
 **Por quê.** Uma regra é barata, previsível e testável. Como a checagem olha o texto final, um valor que a redação
 inventar vira alerta como qualquer outro (há teste para isso).
 
-**Trade-off.** Os alertas não bloqueiam: aparecem para o atendente na revisão. A regex só pega números em algarismo
-("sete dias" passa) e o pedido com o verbo perto do dado. Os dois limites estão marcados no código.
+**Trade-off.** Os alertas não bloqueiam: aparecem para o atendente na revisão. A regex pega números em algarismo e por
+extenso até 99, e conta semanas como 7 dias ("duas semanas" contra "14 dias" não alerta), mas "cem dias" passa. O
+pedido indevido só é pego com o verbo perto do dado. Os dois limites estão marcados no código.
 
 ### Humano no controle e idempotência
 
@@ -726,7 +727,7 @@ cd infra && npx cdk deploy CopilotoGithub \
   revisão com mais de 200 KB de consultas vai para a trilha sem elas e não é julgada.
 - **Juiz no Gemini:** o nível gratuito tem cota diária. Quando ela acaba, o Nova Pro julga, com menos acerto por
   critério; as métricas do painel misturam os dois (o modelo de cada julgamento fica na trilha).
-- **Guardrails:** são regex. Avisam, não bloqueiam, e só pegam números em algarismo.
+- **Guardrails:** são regex. Avisam, não bloqueiam, e os números por extenso só vão até 99.
 - **Apagar um fato** tira o fato da memória, mas o texto pode seguir no histórico da conversa em que foi dito.
 - **Infra de demonstração:** RDS e Redis numa zona só, sem réplica, sem domínio próprio, e uma conexão ao Postgres
   para o checkpointer e outra para o store, sem pool.

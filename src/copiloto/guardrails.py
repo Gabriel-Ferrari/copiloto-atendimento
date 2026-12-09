@@ -44,15 +44,37 @@ def citacoes_sem_base(resposta: str, consultado: list[str]) -> list[str]:
     return sorted(citacoes(resposta) - fontes)
 
 
-_PRAZO = re.compile(r"\b(\d+)\s*(dias?|horas?|h|m[eê]s(?:es)?)(\s+[úu]teis)?\b", re.I)
+# números por extenso de 1 a 99, como o modelo escreve prazo: "sete dias", "quarenta e oito horas", "uma semana"
+_UNIDADES = {
+    "um": 1, "uma": 1, "dois": 2, "duas": 2, "três": 3, "tres": 3, "quatro": 4, "cinco": 5, "seis": 6, "sete": 7,
+    "oito": 8, "nove": 9, "dez": 10, "onze": 11, "doze": 12, "treze": 13, "catorze": 14, "quatorze": 14,
+    "quinze": 15, "dezesseis": 16, "dezessete": 17, "dezoito": 18, "dezenove": 19,
+}  # fmt: skip
+_DEZENAS = {
+    "vinte": 20, "trinta": 30, "quarenta": 40, "cinquenta": 50, "sessenta": 60, "setenta": 70, "oitenta": 80,
+    "noventa": 90,
+}  # fmt: skip
+_UNIDADE = "|".join(sorted(_UNIDADES, key=len, reverse=True))
+_NUMERO_DO_PRAZO = rf"\d+|(?:{'|'.join(_DEZENAS)})(?:\s+e\s+(?:{_UNIDADE}))?|{_UNIDADE}"
+_PRAZO = re.compile(rf"\b({_NUMERO_DO_PRAZO})\s*(dias?|semanas?|horas?|h|m[eê]s(?:es)?)(\s+[úu]teis)?\b", re.I)
 _VALOR = re.compile(r"R\$\s?(\d[\d.]*(?:,\d{1,2})?)|\b(\d[\d.]*(?:,\d{1,2})?)\s*reais\b", re.I)
 
 
+def _numero(texto: str) -> int:
+    """'7', 'sete' e 'quarenta e oito' viram número."""
+    if texto.isdigit():
+        return int(texto)
+    return sum({**_UNIDADES, **_DEZENAS}[parte] for parte in texto.lower().split() if parte != "e")
+
+
 def _prazo(m: re.Match[str]) -> tuple[int, str, bool]:
-    """'72h' e '72 horas' viram a mesma coisa; 'dias úteis' continua diferente de 'dias'."""
-    unidade = m[2].lower()
+    """'72h', '72 horas' e 'setenta e duas horas' viram a mesma coisa, e 'uma semana' vira 7 dias; 'dias úteis'
+    continua diferente de 'dias'."""
+    numero, unidade = _numero(m[1]), m[2].lower()
+    if unidade.startswith("semana"):
+        return numero * 7, "dias", bool(m[3])
     canonica = "dias" if unidade.startswith("dia") else "horas" if unidade.startswith("h") else "meses"
-    return int(m[1]), canonica, bool(m[3])
+    return numero, canonica, bool(m[3])
 
 
 def _valor(m: re.Match[str]) -> Decimal:
@@ -68,7 +90,7 @@ def prazos_e_valores_sem_fonte(resposta: str, consultado: list[str], mensagem: s
     O modelo às vezes arredonda ou inventa: promete "7 dias úteis" quando a norma diz "até 7 dias". O que o cliente
     disse na mensagem também vale: repetir "R$ 179" de "me roubaram 179 no pix" não é invenção, e o cliente quase
     nunca escreve "R$".
-    shortcut: só números em algarismo ("sete dias" passa sem alerta); estender se aparecer nos evals.
+    shortcut: por extenso, só de 1 a 99 ("cem dias" passa sem alerta); estender se aparecer nos evals.
     """
     fonte = "\n".join([*consultado, mensagem])
     prazos = {_prazo(m) for m in _PRAZO.finditer(fonte)}

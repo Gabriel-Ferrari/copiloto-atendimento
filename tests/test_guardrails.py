@@ -1,3 +1,5 @@
+import pytest
+
 from copiloto.guardrails import (
     acoes_faladas,
     citacoes_sem_base,
@@ -34,6 +36,27 @@ def test_prazo_mais_especifico_que_a_base_vira_alerta():
     consultado = ["[pix/MED] A devolução sai em até 7 dias."]
     assert prazos_e_valores_sem_fonte("O valor volta em 7 dias úteis.", consultado) == ["7 dias úteis"]
     assert prazos_e_valores_sem_fonte("O valor volta em até 7 dias.", consultado) == []
+
+
+def test_prazo_por_extenso_tambem_vira_alerta():
+    consultado = ["[pix/MED] A devolução sai em até 7 dias."]
+    assert prazos_e_valores_sem_fonte("O valor volta em sete dias úteis.", consultado) == ["sete dias úteis"]
+    assert prazos_e_valores_sem_fonte("A análise leva Quarenta e oito horas.", consultado) == ["Quarenta e oito horas"]
+    assert prazos_e_valores_sem_fonte("Chega em dois meses.", consultado) == ["dois meses"]
+
+
+@pytest.mark.parametrize(
+    ("resposta", "consultado"),
+    [
+        ("O valor volta em até sete dias.", "A devolução sai em até 7 dias."),
+        ("O valor volta em até uma semana.", "A devolução sai em até 7 dias."),  # a semana vira 7 dias
+        ("Fica bloqueado por setenta e duas horas.", "Bloqueio cautelar por 72h."),
+        ("Volta em dezesseis dias.", "Prazo de 16 dias."),  # o "dez" no começo não engana
+        ("O valor volta em 7 dias.", "A devolução sai em até sete dias."),  # a base também pode vir por extenso
+    ],
+)
+def test_prazo_por_extenso_igual_ao_da_base_nao_alerta(resposta, consultado):
+    assert prazos_e_valores_sem_fonte(resposta, [consultado]) == []
 
 
 def test_prazo_e_valor_em_outro_formato_nao_alertam():
