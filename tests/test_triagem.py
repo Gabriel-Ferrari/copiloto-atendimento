@@ -6,7 +6,7 @@ from langchain_core.messages import HumanMessage
 from copiloto.agentes.especialistas import especialistas_do_banco
 from copiloto.agentes.triagem import Triagem
 from copiloto.ferramentas.conexao import ferramentas_diretas
-from copiloto.memoria.registro import RegistroDeAcoes
+from copiloto.memoria.registro import RegistroNoStore
 
 from .conftest import modelo
 
@@ -14,7 +14,7 @@ from .conftest import modelo
 @pytest.fixture
 def triagem(banco, store):
     return Triagem(
-        modelo(), especialistas_do_banco(ferramentas_diretas(banco, RegistroDeAcoes(store)), banco)
+        modelo(), especialistas_do_banco(ferramentas_diretas(banco, RegistroNoStore(store)), banco)
     )  # modelo sem respostas: falha se for chamado
 
 

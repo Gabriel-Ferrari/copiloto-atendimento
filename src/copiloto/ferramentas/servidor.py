@@ -21,7 +21,7 @@ from copiloto.dominio import Banco
 from copiloto.ferramentas.cartoes import ferramentas_de_cartoes
 from copiloto.ferramentas.conta import ferramentas_de_conta
 from copiloto.ferramentas.pix import ferramentas_de_pix
-from copiloto.memoria.registro import RegistroDeAcoes
+from copiloto.memoria.registro import RegistroDeAcoes, abrir_registro
 
 PORTA = 8001
 
@@ -74,7 +74,7 @@ async def _servir(http: bool) -> None:
     # sem DATABASE_URL, banco e registro ficam na memória deste processo, separados dos da API
     async with abrir_persistencia(cfg.database_url, embeddings, cfg.dimensoes_embeddings) as (_, store):
         with abrir_banco(cfg.database_url) as banco:
-            servidor = criar_servidor(banco, RegistroDeAcoes(store))
+            servidor = criar_servidor(banco, abrir_registro(store, cfg.tabela_acoes, cfg.fila_endpoint))
             await (servidor.run_streamable_http_async() if http else servidor.run_stdio_async())
 
 

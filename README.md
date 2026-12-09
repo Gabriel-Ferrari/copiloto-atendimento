@@ -158,7 +158,7 @@ Os detalhes do transporte estão em [docs/filas.md](docs/filas.md).
   - o atendente apaga um fato pelo painel, a pedido do cliente (LGPD);
   - normas e FAQ do banco, um trecho por seção dos arquivos em `src/copiloto/dados/conhecimento/`, com a fonte para
     citar;
-  - registro de ações, com filtro exato, que impede repetir uma ação;
+  - registro de ações, com chave exata, que impede repetir uma ação (na AWS, ele fica no DynamoDB);
   - as revisões do atendente, que alimentam o LLM-as-judge.
 
 ### API
@@ -245,15 +245,36 @@ a pausa pode durar horas e voltar em outro processo.
 **Idempotência.** Ao retomar, o LangGraph roda o nó de novo desde o início. Por isso:
 
 - antes do `interrupt()`, só leitura. Os efeitos vêm depois da decisão;
-- cada ferramenta sensível consulta o registro de ações antes de agir, com filtro exato por tipo e referência. O
-  mesmo pedido, mesmo em outro atendimento, devolve o protocolo antigo;
+- cada ferramenta sensível consulta o registro de ações antes de agir, com chave exata: cliente, tipo e referência.
+  O mesmo pedido, mesmo em outro atendimento, devolve o protocolo antigo;
 - a API só aceita a decisão que o grafo espera. Outra recebe 409.
 
 **Por quê.** A ação sensível é o ponto de maior risco. A pausa fica no lugar mais estreito possível: na chamada da
 ferramenta, com os argumentos que vão rodar.
 
-**Trade-off.** Buscar e registrar não é atômico. Com concorrência real, a troca é uma restrição única no banco (ou a
-escrita condicional nos próximos passos).
+**Trade-off.** No store (o uso local), buscar e registrar são dois passos, sem atomicidade. Na AWS, o registro fica
+no DynamoDB, com escrita condicional (próxima seção).
+
+### Registro de ações no DynamoDB
+
+**O quê.** Na AWS (`TABELA_ACOES`), o registro de ações fica numa tabela do DynamoDB:
+- **Chaves:** o cliente na chave de partição e `tipo#referencia` na de ordenação, por exemplo `bloqueio#4821`.
+- **Escrita condicional:** a ação é gravada com `put_item` e a condição `attribute_not_exists`. Se outro worker
+  gravou primeiro, o DynamoDB recusa (`ConditionalCheckFailedException`), e a ferramenta devolve o protocolo dele.
+- **Leitura forte** (`ConsistentRead`): o que outro worker acabou de gravar já aparece.
+- **Quem usa:** as ferramentas, pelo mesmo contrato do registro no store (`RegistroDeAcoes`, um `Protocol`). A
+  memória do cliente lista as ações com uma `query`.
+- **Permissões mínimas:** as roles da API e do worker só têm `GetItem`, `PutItem` e `Query` nessa tabela. Ninguém
+  altera nem apaga uma ação.
+- **No painel:** o gráfico "ação repetida barrada" mostra as gravações recusadas pela condição.
+
+**Por quê.** Com dois workers, a mesma ação pode chegar duas vezes ao mesmo tempo: pela fila, que entrega pelo menos
+uma vez, ou por dois atendimentos do mesmo cliente. Com a busca e a gravação em dois passos, as duas chamadas passam
+pela busca e geram dois protocolos. A condição é decidida pelo próprio DynamoDB, numa operação só.
+
+**Trade-off.** O registro sai do Postgres e passa a depender de outro serviço. Em troca, a idempotência deixa de
+depender do código e passa a depender da escrita condicional. Uma tabela sob demanda custa centavos na demo. Num
+banco de verdade, a tabela teria `RETAIN` e point-in-time recovery; aqui, a stack é destrutível.
 
 ### Filas e workers
 
@@ -269,6 +290,12 @@ apaga a mensagem.
   agente (se o worker caiu antes de guardar). Uma mensagem repetida não chama o modelo de novo.
 - **Aprovação entre processos:** a pausa do agente no worker vira pausa do grafo, no mesmo formato do
   `HumanInTheLoopMiddleware`. A API e o front não mudam.
+- **Trava por correlação:** antes de rodar o agente, o worker pega uma trava no Redis (`SET NX`, 300 s). Se a
+  visibilidade da fila vencer com o agente ainda rodando, ou se o SQS entregar duas vezes, o segundo worker vê a trava
+  e descarta a cópia: quem pegou primeiro responde no canal, e o modelo não é chamado de novo.
+- **Desligamento com SIGTERM:** num deploy ou quando o autoscaling reduz o número de tarefas, o ECS manda SIGTERM e
+  espera até 120 s. O worker para de ler as filas, termina o que já pegou e devolve na hora (visibilidade zero) o que
+  chegou na leitura em andamento.
 - **Passos ao vivo e consumo:** enquanto o agente roda, o worker publica no mesmo canal as ferramentas, os resultados,
   os pedaços do rascunho e, no fim, os tokens gastos. O nó repassa tudo ao stream do grafo (`get_stream_writer`), e
   o painel mostra os passos como no modo local; os tokens entram no consumo do atendimento. Esses avisos não ficam
@@ -277,9 +304,9 @@ apaga a mensagem.
 **Por quê.** Os especialistas escalam separados da API, pela profundidade das filas. Um pedido que falha três vezes
 vai para a DLQ, com alarme, em vez de sumir.
 
-**Trade-off.** Mais peças e mais latência. O nó espera até 120 s e falha sem repetir. Se a visibilidade da fila
-vencer com o agente ainda rodando, o modelo pode ser chamado duas vezes: a resposta guardada e o registro de ações
-evitam o efeito em dobro, mas não o custo. Os detalhes estão em [docs/filas.md](docs/filas.md).
+**Trade-off.** Mais peças e mais latência. O nó espera até 120 s e falha sem repetir. Se o worker cair no meio de
+um pedido, a trava só vence depois de 300 s, e até lá uma nova tentativa desse pedido é descartada. Os detalhes
+estão em [docs/filas.md](docs/filas.md).
 
 ### Custo e teto
 
@@ -374,6 +401,7 @@ flowchart LR
     worker -- "SET e PUBLISH" --> redis
     redis -- SUBSCRIBE --> api
     api & worker --> rds
+    api & worker -- "escrita condicional" --> dynamo[("DynamoDB<br/>registro de ações")]
     api & worker --> bedrock["Bedrock<br/>Nova 2 Lite"]
     api & worker -. "reserva e embeddings" .-> gemini[Gemini]
     sm["Secrets Manager"] -. "chaves e senha do banco" .-> api & worker
@@ -392,32 +420,41 @@ Tudo fica em `infra/` (CDK em TypeScript), numa stack só, `Copiloto`:
 - **Filas:** o tópico, as filas, as DLQs e as inscrições com filtro vêm do CDK. A app só acha as filas pelo nome.
   Elas são opcionais: com `-c filas=false`, a stack sobe sem SNS, SQS, Redis e worker, e os especialistas rodam
   dentro da API.
-- **Dados:** RDS Postgres 17 com pgvector (checkpointer, store e o banco fictício) e um nó do ElastiCache
-  (`cache.t4g.micro`) com Valkey 8, só com TLS e com criptografia em repouso. Custa uns US$ 9 por mês. O Serverless
-  (uns US$ 6) foi a primeira escolha, mas a criação falhou nesta conta sem motivo registrado.
+- **Dados:**
+  - RDS Postgres 17 com pgvector: checkpointer, store e o banco fictício;
+  - DynamoDB sob demanda: o registro de ações;
+  - um nó do ElastiCache (`cache.t4g.micro`) com Valkey 8, só com TLS e com criptografia em repouso. O nó custa uns
+    US$ 9 por mês. O Serverless (uns US$ 6) foi a primeira escolha, mas a criação falhou nesta conta sem motivo
+    registrado.
 - **Segredos:** a senha do banco é gerada pelo RDS no Secrets Manager. As chaves do Gemini e da busca na web ficam
   num segredo criado fora da stack: o valor nunca passa pelo CloudFormation, e o destroy não o apaga.
 - **IAM de menor privilégio:** a role da API só publica no tópico. A do worker só consome as filas dos
-  especialistas, sem as DLQs. As duas só chamam o Nova 2 Lite, pelo perfil global do Bedrock.
+  especialistas, sem as DLQs. As duas só chamam o Nova 2 Lite, pelo perfil global do Bedrock, e na tabela de ações
+  só leem, gravam uma nova e listam.
 - **Observabilidade:** o painel `Copiloto` no CloudWatch mostra pedidos, erros e tempo de resposta (p90) da API,
   as tarefas saudáveis e com problema, o Bedrock (chamadas, limites, tokens, latência), as tarefas, o banco, o SNS
   (publicados, entregues e falhas), as filas, as DLQs, o Redis (CPU do Valkey, memória e conexões) e os avisos dos
-  logs. Os gráficos do SNS, das filas e do Redis só existem com filas. O alarme `copiloto-dlq-com-pedido` dispara
+  logs, além das gravações e das ações repetidas barradas no DynamoDB. Os gráficos do SNS, das filas e do Redis só
+  existem com filas. O alarme `copiloto-dlq-com-pedido` dispara
   com uma mensagem em qualquer DLQ.
 
 ## Qualidade
 
-- **Testes:** `uv run pytest -q` roda 89 testes com um modelo falso, sem chave e sem custo. Hoje passam 88. O do
-  `BancoPostgres` só roda com `DATABASE_URL`. Os testes cobrem:
+- **Testes:** `uv run pytest -q` roda 120 testes com um modelo falso, sem chave e sem custo. O do `BancoPostgres` só
+  roda com `DATABASE_URL`. Os testes cobrem:
   - o grafo: ondas em paralelo e com dependência, aprovação que segura a onda seguinte, redação que falha ou
     inventa um valor, ação recusada, ação corrigida, ação repetida e a fila de modelos;
   - a API: SSE de ponta a ponta, 409 e 422 na borda, decisões de dois especialistas, login, visitantes e teto;
   - a triagem, os guardrails, a memória e o consumo;
-  - as filas, com o `mock_aws` do moto e o fakeredis: filtro por assunto, DLQ, pedido repetido sem chamar o modelo
-    e o grafo pausando e retomando com o especialista no worker;
-  - a infraestrutura, no template do `cdk synth` (16 testes): banco, ALB e Redis fora da internet, chaves só no
-    Secrets Manager, IAM do Bedrock e das filas, CloudFront sem cache na API, escala do worker e alarme da DLQ.
-    Sem o template, esses testes são pulados.
+  - as filas, com o `mock_aws` do moto e o fakeredis: filtro por assunto, DLQ, pedido repetido sem chamar o modelo,
+    o grafo pausando e retomando com o especialista no worker, os passos ao vivo, a trava por correlação e o
+    SIGTERM;
+  - o servidor MCP: as 10 ferramentas, o cliente da sessão no lugar do que o modelo mandar e a ação sensível pelo
+    protocolo;
+  - o registro de ações no DynamoDB (moto): a escrita condicional que devolve o primeiro protocolo;
+  - a infraestrutura, no template do `cdk synth` (18 testes): banco, ALB e Redis fora da internet, chaves só no
+    Secrets Manager, IAM do Bedrock, das filas e da tabela de ações, CloudFront sem cache na API, escala e
+    desligamento do worker e alarme da DLQ. Sem o template, esses testes são pulados.
 - **Lint:** `ruff check` e `ruff format --check` no Python, e `tsc` na infra.
 - **CI:** o GitHub Actions (`.github/workflows/ci.yml`) roda, a cada push, três jobs: lint e testes do Python, build
   do front, e synth da infra seguido de `tests/test_infra.py`. O `make check` roda o mesmo na máquina.
@@ -456,6 +493,10 @@ make front                            # em outro terminal
 
 Use o Postgres (`DATABASE_URL`): sem ele, a API e o worker não dividem o banco fictício nem as pausas. As filas do
 emulador ficam em http://localhost:5000/moto-api/. O `make parar` para o Postgres, o moto e o Redis.
+
+Para o registro de ações no DynamoDB, como na AWS, passe `TABELA_ACOES=copiloto-acoes` à API e ao worker. A tabela
+nasce no moto. Para ver o que foi gravado:
+`aws dynamodb scan --table-name copiloto-acoes --endpoint-url http://localhost:5000 --region us-east-1`.
 
 ### Servidor MCP do banco (opcional)
 
@@ -505,9 +546,11 @@ worker, e os especialistas rodam dentro da API.
 
 - **Visitante sem login:** o ID do visitante fica no navegador. Quem souber esse ID vê os atendimentos e os
   clientes dele, como num link secreto; os dados são fictícios.
-- **Worker:** o nó desiste depois de 120 s sem retentativa. No desligamento, o worker não drena o que já pegou, e o
-  pedido volta pela fila. Uma mensagem acima de 256 KB, o limite do SNS, pediria o padrão claim-check.
-- **Concorrência:** o teto diário e o registro de ações leem e gravam sem atomicidade.
+- **Worker:** o nó desiste depois de 120 s sem retentativa. Se o worker cair sem o SIGTERM (falta de memória, por
+  exemplo), a trava do pedido só vence em 300 s. Uma mensagem acima de 256 KB, o limite do SNS, pediria o padrão
+  claim-check.
+- **Concorrência:** o teto diário lê e grava sem atomicidade. O registro de ações também, mas só no store (uso
+  local); na AWS, ele usa a escrita condicional do DynamoDB.
 - **Guardrails:** são regex. Avisam, não bloqueiam, e só pegam números em algarismo.
 - **Apagar um fato** tira o fato da memória, mas o texto pode seguir no histórico da conversa em que foi dito.
 - **Infra de demonstração:** RDS e Redis numa zona só, sem réplica, sem domínio próprio, e uma conexão ao Postgres
@@ -553,9 +596,9 @@ O projeto segue em andamento. O que já foi feito está marcado; o resto não te
       CloudFront.
 - [x] Especialista remoto por fila e resposta por Redis pub/sub com correlation id.
 - [x] Tracing e custo por atendimento (LangSmith).
-- [ ] Worker que trata o SIGTERM: para de ler e termina o que já pegou.
-- [ ] Lock por correlação no Redis (`SET NX`), para a visibilidade vencida não chamar o modelo duas vezes.
-- [ ] Registro de ações no DynamoDB, com escrita condicional para a idempotência.
+- [x] Worker que trata o SIGTERM: para de ler e termina o que já pegou.
+- [x] Lock por correlação no Redis (`SET NX`), para a visibilidade vencida não chamar o modelo duas vezes.
+- [x] Registro de ações no DynamoDB, com escrita condicional para a idempotência.
 - [ ] Eventos de auditoria (ação proposta, aprovada, recusada, executada) no EventBridge, com uma Lambda que grava a
       trilha.
 - [ ] Juiz assíncrono: cada revisão julgada logo depois, fora do caminho do atendente.

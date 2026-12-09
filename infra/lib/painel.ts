@@ -3,6 +3,7 @@ import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import { HttpCodeElb, HttpCodeTarget } from 'aws-cdk-lib/aws-elasticloadbalancingv2';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import { Construct } from 'constructs';
+import { Acoes } from './acoes';
 import { Api } from './api';
 import { Banco } from './banco';
 import { Filas } from './filas';
@@ -12,6 +13,7 @@ import { Worker } from './worker';
 export interface PainelProps {
     readonly api: Api;
     readonly banco: Banco;
+    readonly acoes: Acoes;
     /** Filas, Redis e worker: só com os especialistas remotos. */
     readonly remoto?: { readonly filas: Filas; readonly redis: Redis; readonly worker: Worker };
 }
@@ -219,6 +221,26 @@ export class Painel extends Construct {
                 }),
             );
         }
+
+        // A escrita condicional barrada é a mesma ação pedida de novo (outro atendimento ou dois workers juntos).
+        const { tabela } = props.acoes;
+        this.painel.addWidgets(
+            new cloudwatch.GraphWidget({
+                title: 'Registro de ações (DynamoDB)',
+                width: 24,
+                left: [
+                    tabela.metricConsumedWriteCapacityUnits({ period: CINCO_MIN, statistic: 'Sum', label: 'gravações (WCU)' }),
+                    tabela.metricConsumedReadCapacityUnits({ period: CINCO_MIN, statistic: 'Sum', label: 'leituras (RCU)' }),
+                ],
+                right: [
+                    tabela.metric('ConditionalCheckFailedRequests', {
+                        period: CINCO_MIN,
+                        statistic: 'Sum',
+                        label: 'ação repetida barrada',
+                    }),
+                ],
+            }),
+        );
 
         // Os avisos da API e do worker: modelo que falhou e passou a vez na fila, token recusado, exceções. O
         // @logStream diz de onde veio (api/… ou worker/…).

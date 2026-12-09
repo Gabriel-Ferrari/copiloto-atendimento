@@ -57,7 +57,8 @@ Por isso, cada pedido tem uma correlação determinística:
   uma thread por atendimento, as mensagens de turnos diferentes se misturariam no agente. No modo local, o subgrafo
   também começa limpo a cada tarefa.
 
-O worker responde cada correlação uma vez só e guarda a resposta em três lugares:
+O worker responde cada correlação uma vez só e guarda a resposta em três lugares (antes de rodar o agente, ele
+também pega a trava da correlação; veja "Trava por correlação"):
 
 1. **No Redis, por um dia:** o nó lê dali antes de publicar. Numa retomada, as pausas já respondidas voltam na hora,
    sem passar pela fila.
@@ -66,6 +67,47 @@ O worker responde cada correlação uma vez só e guarda a resposta em três lug
 3. **No checkpointer do agente:** quando o worker caiu antes de guardar a resposta, a mensagem chega de novo. Nesse
    caso, ele lê o estado da thread: devolve a pausa pendente, continua o agente de onde parou ou devolve o resultado
    que já existe. Em nenhum desses casos ele chama o modelo de novo.
+
+### Trava por correlação
+
+A resposta guardada evita repetir o que já terminou, mas não o que ainda está rodando. Se a visibilidade da fila
+vencer com o agente no meio, ou se o SQS entregar a mensagem duas vezes, um segundo worker chamaria o modelo de
+novo. Por isso, antes de rodar o agente, o worker pega uma trava no Redis:
+
+```
+SET copiloto:trava:<correlação> <id do worker> NX EX 300
+```
+
+- **Pegou:** roda o agente, guarda e publica a resposta, e solta a trava no `finally`.
+- **Não pegou:** outro worker está rodando o mesmo pedido. Esta cópia sai da fila, e quem pegou primeiro responde no
+  canal da correlação, onde o nó espera.
+- **300 s:** a visibilidade da fila na AWS, bem mais que os 120 s que o nó espera. Se o worker cair sem soltar, a
+  trava vence sozinha.
+- **Soltar** lê o dono e apaga em dois passos. Se a trava vencer bem no meio e outro worker a pegar, o certo é um
+  script Lua (comparar e apagar numa operação só). Isso está marcado no código.
+
+### Desligamento com SIGTERM
+
+O ECS manda SIGTERM ao parar uma tarefa (deploy ou autoscaling) e SIGKILL depois do `stopTimeout`, que no worker é
+120 s (o máximo do Fargate; o padrão é 30 s). Ao receber o SIGTERM, o worker:
+
+1. para de começar leituras novas;
+2. termina os pedidos que já pegou, porque cada rodada espera os pedidos dela;
+3. devolve na hora (`ChangeMessageVisibility` com zero) o que chegar na leitura que estava em andamento (o long
+   polling de até 20 s), para outro worker pegar sem esperar a visibilidade.
+
+O Ctrl+C (SIGINT) continua parando o worker na hora, como no uso local.
+
+### Registro de ações no DynamoDB
+
+As ferramentas sensíveis gravam no registro de ações antes de responder. Com dois workers, a mesma ação pode chegar
+duas vezes ao mesmo tempo. Na AWS (`TABELA_ACOES`), o registro é uma tabela do DynamoDB:
+- **Chaves:** `cliente_id` é a de partição e `tipo#referencia` é a de ordenação.
+- **Gravação:** a ação é gravada com `ConditionExpression="attribute_not_exists(acao)"`. Das duas chamadas, uma grava
+  e a outra recebe `ConditionalCheckFailedException` e devolve o protocolo da primeira.
+
+No emulador, a tabela nasce no moto quando a API ou o worker sobem com `TABELA_ACOES`. Sem a variável, o registro
+fica no store, com busca e gravação em dois passos.
 
 ### Aprovação humana entre processos
 
@@ -152,9 +194,8 @@ uso}}`. Só depois vem a `parte` ou a `pausa`.
   reiniciar, e a memória do cliente fica separada da memória da API.
 - **Sem retentativa no nó:** quando o worker não responde a tempo, o nó falha com `TimeoutError`. Como é um
   `OSError`, a `RetryPolicy` padrão não repete, e o atendente vê o erro depois de 120 s.
-- **Visibilidade de 120 s:** um agente que demore mais que isso aparece para um segundo worker, e o modelo é chamado
-  duas vezes. A resposta guardada e o registro de ações evitam o efeito em dobro, mas não o custo. Um lock no Redis
-  por correlação (`SET NX`) resolveria isso.
+- **Worker que cai sem SIGTERM:** por falta de memória, por exemplo, a trava do pedido fica até vencer (300 s). Até
+  lá, uma nova tentativa do mesmo pedido é descartada, e o atendente vê o erro do nó depois de 120 s.
 - **Mensagem de até 256 KB:** é o limite do SNS. Uma conversa muito longa precisaria do padrão claim-check (o corpo
   no S3, a referência na fila).
 - **boto3 síncrono:** ele roda numa thread (`asyncio.to_thread`). Com muito volume, a troca é o aiobotocore.
@@ -163,7 +204,7 @@ uso}}`. Só depois vem a `parte` ou a `pausa`.
 - **Repetição no `montar_grafo`:** o worker repete a lista de ferramentas comuns do `montar_grafo`. Uma função só
   vai servir aos dois quando o `montagem.py` puder mudar.
 
-## Na AWS (em CDK: `infra/lib/filas.ts`, `redis.ts` e `worker.ts`)
+## Na AWS (em CDK: `infra/lib/filas.ts`, `redis.ts`, `worker.ts` e `acoes.ts`)
 
 - **Filas:** o CDK cria o tópico, as filas, as DLQs e as inscrições. Na inscrição,
   `SqsSubscription(fila, filterPolicy, rawMessageDelivery: true)` já cria a policy da fila para o SNS. A app não
@@ -184,8 +225,10 @@ uso}}`. Só depois vem a `parte` ou a `pausa`.
 - **Worker no Fargate:** um serviço só, com a mesma imagem da API e o comando `copiloto-worker`, sem load balancer.
   Ele escala de 1 a 3 tarefas pela soma de `ApproximateNumberOfMessagesVisible` das filas.
 - **Visibilidade de 300 s** na AWS (120 s no emulador): a API espera 120 s, e sobra folga para os modelos de reserva.
-- **Desligamento:** o ECS manda SIGTERM e espera 30 s. Hoje o worker sai sem drenar, e o pedido em curso volta pela
-  fila. Tratar o SIGTERM (parar de ler e terminar o que já pegou) reduz o retrabalho.
+- **Desligamento:** o contêiner do worker tem `stopTimeout` de 120 s: depois do SIGTERM, ele termina o que pegou
+  antes do SIGKILL.
+- **Registro de ações:** a tabela do DynamoDB (`infra/lib/acoes.ts`), sob demanda. As roles da API e do worker só
+  têm `GetItem`, `PutItem` e `Query` nela, e a variável `TABELA_ACOES` leva o nome às duas.
 - **Painel e alarme:** o painel "Copiloto" mostra, por fila, as mensagens visíveis, a idade da mais antiga e as em
   processamento. Mostra também o SNS (publicados, entregues e falhas), as DLQs, o worker e o Redis (CPU do Valkey,
   memória usada e conexões). Esses gráficos só existem com filas. O alarme `copiloto-dlq-com-pedido` dispara com

@@ -17,7 +17,7 @@ from copiloto.api.teto import SEM_TETO, TetoDiario
 from copiloto.dependencias import Dependencias
 from copiloto.dominio import no_escopo
 from copiloto.grafo.montagem import montar_grafo
-from copiloto.memoria.registro import RegistroDeAcoes
+from copiloto.memoria.registro import RegistroNoStore
 
 from .conftest import chamada, modelo
 
@@ -32,7 +32,9 @@ def abrir_http(store, banco):
         async def falsas():
             falso = modelo(respostas, **por_assunto)
             grafo = montar_grafo(modelo=falso, banco=banco, store=store, checkpointer=InMemorySaver())
-            yield Dependencias(grafo=grafo, banco=banco, store=store, login=login, teto=teto)
+            yield Dependencias(
+                grafo=grafo, banco=banco, store=store, registro=RegistroNoStore(store), login=login, teto=teto
+            )
 
         with TestClient(criar_app(falsas)) as http:
             yield http
@@ -239,7 +241,7 @@ def test_acoes_de_dois_especialistas_chegam_juntas_e_cada_uma_volta_para_o_seu(a
         revisao = dict(eventos(http.post(f"{base}/acoes", json={"decisoes": decisoes})))["pendente"]
         assert revisao["sugestao"] == redigida
 
-    assert RegistroDeAcoes(store).buscar(ANA, "med", "p-2001")  # aprovada: rodou
+    assert RegistroNoStore(store).buscar(ANA, "med", "p-2001")  # aprovada: rodou
     assert banco.buscar_cliente(ANA).cartao("1937").status != "bloqueado"  # recusada: não rodou
 
 
@@ -344,7 +346,7 @@ def test_cada_visitante_tem_a_propria_ana(abrir_http, banco, store):
         resultado = next(d for n, d in bloquear(http, b) if n == "passo" and d["etapa"] == "resultado")
         assert resultado["texto"].startswith("Cartão final 4821 bloqueado.")
 
-    protocolos = {RegistroDeAcoes(store).buscar(ana, "bloqueio", "4821")["protocolo"] for ana in (ana_a, ana_b)}
+    protocolos = {RegistroNoStore(store).buscar(ana, "bloqueio", "4821")["protocolo"] for ana in (ana_a, ana_b)}
     assert len(protocolos) == 2
 
 
@@ -352,7 +354,7 @@ def test_memoria_e_protocolos_nao_vazam_entre_visitantes(cliente_http, store):
     a, b = ({"X-Visitante": str(uuid4())} for _ in range(2))
     ana_a = no_escopo("c-001", _visitante(a))
     store.put(("clientes", ana_a, "memorias"), "k1", {"fato": "Prefere contato por e-mail."}, index=["fato"])
-    RegistroDeAcoes(store).registrar(ana_a, "bloqueio", "4821", motivo="perdi")
+    RegistroNoStore(store).registrar(ana_a, "bloqueio", "4821", motivo="perdi")
 
     de_a = cliente_http.get("/api/clientes/c-001/memoria", headers=a).json()
     assert (len(de_a["fatos"]), len(de_a["acoes"])) == (1, 1)

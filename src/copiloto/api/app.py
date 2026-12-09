@@ -20,7 +20,6 @@ from copiloto.dependencias import Dependencias, abrir_dependencias
 from copiloto.dominio import Banco, Cliente, ClienteNaoEncontrado, Contexto, SegmentoDesconhecido, no_escopo
 from copiloto.guardrails import mascarar
 from copiloto.memoria.cliente import apagar_lembranca, todas_as_lembrancas
-from copiloto.memoria.registro import RegistroDeAcoes
 
 NS_ATENDIMENTOS = ("atendimentos",)
 log = logging.getLogger(__name__)
@@ -200,7 +199,7 @@ async def excluir_cliente(cliente_id: Criado, deps: Deps) -> None:
 async def memoria_do_cliente(cliente_id: DoAtendente, deps: Deps) -> e.MemoriaDoCliente:
     return e.MemoriaDoCliente(
         fatos=await todas_as_lembrancas(deps.store, cliente_id),
-        acoes=await RegistroDeAcoes(deps.store).listar(cliente_id),
+        acoes=await deps.registro.listar(cliente_id),
     )
 
 

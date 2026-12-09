@@ -23,7 +23,7 @@ from copiloto.fila.no import no_especialista_remoto
 from copiloto.fila.transporte import Transporte, criar_filas, pedido_para_json
 from copiloto.fila.worker import RESPOSTAS, Worker
 from copiloto.grafo import montagem
-from copiloto.memoria.registro import RegistroDeAcoes
+from copiloto.memoria.registro import RegistroNoStore
 
 from .conftest import chamada, modelo
 
@@ -48,7 +48,7 @@ def filas(transporte) -> dict[str, str]:
 @pytest.fixture
 def worker(transporte, store, banco):
     def _worker(*respostas: AIMessage) -> Worker:
-        especialistas = especialistas_do_banco(ferramentas_diretas(banco, RegistroDeAcoes(store)), banco)
+        especialistas = especialistas_do_banco(ferramentas_diretas(banco, RegistroNoStore(store)), banco)
         saver = InMemorySaver()
         agentes = {e.nome: criar_agente(modelo(respostas), e, [], store, checkpointer=saver) for e in especialistas}
         return Worker(transporte, agentes, banco, store, espera_fila=1)
@@ -142,7 +142,7 @@ async def test_grafo_com_especialistas_remotos_pausa_e_retoma(
     )
     config = {"configurable": {"thread_id": "t1"}}
     entrada = {"messages": [HumanMessage("Roubaram meu cartão e fizeram uma compra")]}
-    registro = RegistroDeAcoes(store)
+    registro = RegistroNoStore(store)
 
     async with rodando(w, filas):
         await grafo.ainvoke(entrada, config, context=ana)
@@ -232,3 +232,49 @@ async def test_pedido_repetido_nao_avisa_de_novo(transporte, filas, worker):
     assert [a["passo"]["etapa"] for a in primeiros if "passo" in a] == ["ferramenta", "resultado"]
     assert primeiros[-1]["consumo"]["gemini-3.5-flash-lite"]["input_tokens"] == 2000  # por último, as duas chamadas
     assert repetidos == []
+
+
+async def test_pedido_em_andamento_em_outro_worker_nao_chama_o_modelo(transporte, filas, worker):
+    # um modelo sem roteiro: se este worker rodasse o agente, o modelo falso falharia
+    w = worker()
+    await transporte.travar("t1:conta:tarefa:0", "outro-worker")  # a visibilidade venceu com o outro ainda rodando
+    await transporte.publicar(corpo("conta", "Qual meu saldo?"))
+    await w.rodada(filas["conta"])
+
+    assert mensagens(transporte.sqs, filas["conta"]) == []  # a cópia sai da fila: quem tem a trava responde
+    assert await transporte.guardada("t1:conta:tarefa:0") is None
+    assert await transporte.redis.get("copiloto:trava:t1:conta:tarefa:0") == b"outro-worker"  # a trava não é dele
+
+
+async def test_trava_solta_depois_da_resposta(transporte, filas, worker):
+    w = worker(AIMessage("Ana, seu saldo é R$ 2.350,00."))
+    await asyncio.gather(transporte.pedir(corpo("conta", "Qual meu saldo?")), w.rodada(filas["conta"]))
+    assert await transporte.redis.get("copiloto:trava:t1:conta:tarefa:0") is None
+
+
+async def test_sigterm_termina_o_pedido_que_pegou_e_para(transporte, filas, worker, monkeypatch):
+    atender = Worker.atender
+
+    async def sigterm_no_meio(self, corpo):
+        self.encerrar()  # o ECS para a tarefa com o agente rodando
+        await atender(self, corpo)
+
+    monkeypatch.setattr(Worker, "atender", sigterm_no_meio)
+    w = worker(AIMessage("Ana, seu saldo é R$ 2.350,00."))
+    consumo = asyncio.create_task(w.consumir({"conta": filas["conta"]}))
+    resposta = await transporte.pedir(corpo("conta", "Qual meu saldo?"))
+    await asyncio.wait_for(consumo, 5)  # o worker para sozinho, sem cancelamento
+
+    assert resposta["parte"]["texto"] == "Ana, seu saldo é R$ 2.350,00."
+    assert mensagens(transporte.sqs, filas["conta"]) == []  # terminou e apagou
+
+
+async def test_sigterm_devolve_na_hora_o_que_chegou_depois(transporte, worker):
+    # uma fila com visibilidade, como a da AWS: sem a devolução, a mensagem sumiria por 60 s
+    (url,) = criar_filas(transporte.sns, transporte.sqs, transporte.topico_arn, "lenta-", ["conta"], 60).values()
+    w = worker()  # sem roteiro: nada roda depois do SIGTERM
+    w.encerrar()
+    await transporte.publicar(corpo("conta", "Qual meu saldo?"))
+    await w.rodada(url)  # a leitura que já estava em andamento quando o SIGTERM chegou
+
+    assert len(mensagens(transporte.sqs, url)) == 1  # voltou na hora para outro worker

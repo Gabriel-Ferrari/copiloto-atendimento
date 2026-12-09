@@ -7,7 +7,7 @@ from langgraph.types import Command
 
 from copiloto.agentes.triagem import Decisao, Triagem
 from copiloto.grafo.montagem import montar_grafo
-from copiloto.memoria.registro import RegistroDeAcoes
+from copiloto.memoria.registro import RegistroNoStore
 
 from .conftest import ModeloForaDoAr, chamada, modelo
 
@@ -40,13 +40,13 @@ async def test_pix_com_golpe_pede_aprovacao_e_registra_a_devolucao(montar, store
     await grafo.ainvoke(entrada, config("t1"), context=ana)
     (pausa,) = (await grafo.aget_state(config("t1"))).interrupts
     assert pausa.value["action_requests"][0]["name"] == "solicitar_devolucao_med"
-    assert RegistroDeAcoes(store).buscar("c-001", "med", "p-2001") is None  # nada roda antes da aprovação
+    assert RegistroNoStore(store).buscar("c-001", "med", "p-2001") is None  # nada roda antes da aprovação
 
     await grafo.ainvoke(Command(resume={"decisions": [{"type": "approve"}]}), config("t1"), context=ana)
     (pausa,) = (await grafo.aget_state(config("t1"))).interrupts
     assert pausa.value["tipo"] == "revisao"
     assert pausa.value["sugestao"].startswith("Ana, abri o pedido")
-    assert RegistroDeAcoes(store).buscar("c-001", "med", "p-2001")["protocolo"].startswith("MED-")
+    assert RegistroNoStore(store).buscar("c-001", "med", "p-2001")["protocolo"].startswith("MED-")
 
     final = await grafo.ainvoke(Command(resume={"acao": "aprovar"}), config("t1"), context=ana)
     assert final["messages"][-1].text == "Ana, abri o pedido de devolução do Pix de R$ 1.500,00."
@@ -68,8 +68,8 @@ async def test_pix_por_engano_pede_devolucao_voluntaria_com_o_pix_descrito(monta
     assert pedido["description"] == "Pix de R$ 1.500,00 para Carlos M. (chave aleatória), em 06/12."
 
     await grafo.ainvoke(Command(resume={"decisions": [{"type": "approve"}]}), config("t-engano"), context=ana)
-    assert RegistroDeAcoes(store).buscar("c-001", "engano", "p-2001")["protocolo"].startswith("ENG-")
-    assert RegistroDeAcoes(store).buscar("c-001", "med", "p-2001") is None  # engano não é MED
+    assert RegistroNoStore(store).buscar("c-001", "engano", "p-2001")["protocolo"].startswith("ENG-")
+    assert RegistroNoStore(store).buscar("c-001", "med", "p-2001") is None  # engano não é MED
 
 
 async def test_acao_com_id_que_nao_existe_avisa_o_atendente(montar, store, ana):
@@ -101,7 +101,7 @@ async def test_acao_recusada_nao_roda(montar, store, ana):
     recusa = {"decisions": [{"type": "reject", "message": "Cliente achou o cartão."}]}
     await grafo.ainvoke(Command(resume=recusa), config("t2"), context=ana)
 
-    assert RegistroDeAcoes(store).buscar("c-001", "bloqueio", "4821") is None
+    assert RegistroNoStore(store).buscar("c-001", "bloqueio", "4821") is None
     (pausa,) = (await grafo.aget_state(config("t2"))).interrupts
     assert pausa.value["tipo"] == "revisao"
 
@@ -122,7 +122,7 @@ async def test_cada_acao_tem_a_propria_decisao(montar, store, ana):
 
     decisoes = [{"type": "approve"}, {"type": "reject", "message": "Cliente vai conferir a compra antes."}]
     await grafo.ainvoke(Command(resume={"decisions": decisoes}), config("t6"), context=ana)
-    registro = RegistroDeAcoes(store)
+    registro = RegistroNoStore(store)
     assert registro.buscar("c-001", "bloqueio", "4821") is not None
     assert registro.buscar("c-001", "contestacao", "t-1002") is None
 
@@ -137,7 +137,7 @@ async def test_acao_repetida_em_outro_atendimento_nao_duplica(montar, banco, ana
     estado = await grafo.aget_state(config("t4"))
     assert banco.buscar_cliente("c-001").cartao("4821").status == "bloqueado"
     assert estado.interrupts[0].value["tipo"] == "revisao"
-    acoes = await RegistroDeAcoes(grafo.store).listar("c-001")
+    acoes = await RegistroNoStore(grafo.store).listar("c-001")
     assert [a["tipo"] for a in acoes] == ["bloqueio"]
 
 
@@ -284,7 +284,7 @@ async def test_acao_corrigida_roda_com_os_dados_do_atendente(montar, store, banc
         Command(resume={"decisions": [{"type": "edit", "edited_action": corrigida}]}), config("t10"), context=ana
     )
 
-    registro = RegistroDeAcoes(store)
+    registro = RegistroNoStore(store)
     assert registro.buscar("c-001", "bloqueio", "1937") is not None
     assert registro.buscar("c-001", "bloqueio", "4821") is None
     assert banco.buscar_cliente("c-001").cartao("4821").status == "ativo"

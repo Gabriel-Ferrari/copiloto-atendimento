@@ -9,6 +9,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import { Construct } from 'constructs';
+import { Acoes } from './acoes';
 import { Banco } from './banco';
 import { Filas, PREFIXO } from './filas';
 import { Redis } from './redis';
@@ -29,6 +30,8 @@ export const SEGREDO_CHAVES = 'copiloto/chaves';
 export interface ApiProps {
     readonly vpc: ec2.IVpc;
     readonly banco: Banco;
+    /** O registro de ações: as ferramentas rodam na API (sem filas) ou no worker, e a API lista as do cliente. */
+    readonly acoes: Acoes;
     /** Sem eles, os especialistas rodam dentro da API (o modo do `make api` local). */
     readonly remoto?: { readonly filas: Filas; readonly redis: Redis };
     readonly googleClientId?: string;
@@ -48,7 +51,7 @@ export class Api extends Construct {
 
     constructor(scope: Construct, id: string, props: ApiProps) {
         super(scope, id);
-        const { vpc, banco, remoto } = props;
+        const { vpc, banco, acoes, remoto } = props;
         const stack = cdk.Stack.of(this);
 
         // Interno, nas subnets sem rota para a internet: só o CloudFront chega nele (VPC origin, no site.ts).
@@ -75,12 +78,11 @@ export class Api extends Construct {
             // libpq: uma URL vazia, e o resto (host, usuário, senha) nas variáveis PG* abaixo
             DATABASE_URL: 'postgresql://',
             PGSSLMODE: 'require', // o RDS com Postgres 15+ só aceita conexão cifrada
-            ...(remoto && {
-                REDIS_URL: remoto.redis.url,
-                // Vazio é a AWS de verdade; sem a variável, o padrão da app aponta para o emulador (localhost:5000).
-                FILA_ENDPOINT: '',
-                FILA_PREFIXO: PREFIXO,
-            }),
+            TABELA_ACOES: acoes.tabela.tableName,
+            // Vazio é a AWS de verdade, para as filas e a tabela; sem a variável, o padrão da app aponta para o
+            // emulador (localhost:5000).
+            FILA_ENDPOINT: '',
+            ...(remoto && { REDIS_URL: remoto.redis.url, FILA_PREFIXO: PREFIXO }),
         };
         // Lidos do Secrets Manager quando a tarefa sobe: não aparecem no template nem no console do ECS.
         this.segredosComuns = {
@@ -135,6 +137,7 @@ export class Api extends Construct {
         this.servico.targetGroup.setAttribute('deregistration_delay.timeout_seconds', '10');
 
         banco.instancia.connections.allowDefaultPortFrom(this.servico.service, 'API');
+        acoes.permitir(this.servico.taskDefinition.taskRole);
         if (remoto) {
             remoto.redis.conexoes.allowDefaultPortFrom(this.servico.service, 'API');
             // Da fila, a API só publica no tópico: quem publica escolhe o cliente do atendimento, então mais ninguém.

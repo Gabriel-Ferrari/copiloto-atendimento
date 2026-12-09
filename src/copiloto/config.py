@@ -34,7 +34,9 @@ class Configuracoes(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     # o ElastiCache Serverless só aceita cliente que fala o protocolo de cluster; o Redis do docker compose, não
     redis_cluster: bool = False
-    fila_endpoint: str | None = "http://localhost:5000"  # o emulador (moto); vazio é a AWS de verdade
+    fila_endpoint: str | None = "http://localhost:5000"  # o emulador (moto) das filas e da tabela; vazio é a AWS
+    # o registro de ações no DynamoDB, com escrita condicional; vazio, ele fica no store (Postgres ou memória)
+    tabela_acoes: str | None = None
     fila_topico: str = "copiloto-pedidos"  # no emulador, o nome; na AWS, o ARN do tópico que o CDK criou
     fila_prefixo: str = "copiloto-"  # a fila de cada assunto é <prefixo><assunto>, com a DLQ <prefixo><assunto>-dlq
     fila_espera_segundos: float = 120  # quanto o nó espera o worker antes de desistir

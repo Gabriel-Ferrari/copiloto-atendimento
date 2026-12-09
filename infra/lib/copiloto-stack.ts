@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib/core';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import { Construct } from 'constructs';
+import { Acoes } from './acoes';
 import { Api } from './api';
 import { Banco } from './banco';
 import { Filas } from './filas';
@@ -34,16 +35,23 @@ export class CopilotoStack extends cdk.Stack {
         });
 
         const banco = new Banco(this, 'Banco', { vpc });
+        const acoes = new Acoes(this, 'Acoes');
         // Os especialistas rodam no worker: o pedido vai pelo SNS até a fila do assunto e a resposta volta pelo Redis.
         // Com `-c filas=false`, eles rodam dentro da API, sem filas, Redis nem worker.
         const comFilas = this.node.tryGetContext('filas') !== 'false';
         const filas = comFilas ? new Filas(this, 'Filas') : undefined;
         const redis = comFilas ? new Redis(this, 'Redis', { vpc }) : undefined;
         const remoto = filas && redis ? { filas, redis } : undefined;
-        const api = new Api(this, 'Api', { vpc, banco, remoto, googleClientId: props.googleClientId });
+        const api = new Api(this, 'Api', { vpc, banco, acoes, remoto, googleClientId: props.googleClientId });
         const site = new Site(this, 'Site', { api });
-        const worker = remoto && new Worker(this, 'Worker', { api, banco, filas: remoto.filas, redis: remoto.redis });
-        const painel = new Painel(this, 'Painel', { api, banco, remoto: remoto && worker && { ...remoto, worker } });
+        const worker =
+            remoto && new Worker(this, 'Worker', { api, acoes, banco, filas: remoto.filas, redis: remoto.redis });
+        const painel = new Painel(this, 'Painel', {
+            api,
+            banco,
+            acoes,
+            remoto: remoto && worker && { ...remoto, worker },
+        });
 
         new cdk.CfnOutput(this, 'Endereco', {
             value: `https://${site.distribuicao.distributionDomainName}`,

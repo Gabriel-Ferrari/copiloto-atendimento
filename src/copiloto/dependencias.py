@@ -26,7 +26,7 @@ from copiloto.fila.transporte import abrir_transporte
 from copiloto.grafo.montagem import montar_grafo
 from copiloto.memoria.conhecimento import carregar_conhecimento
 from copiloto.memoria.persistencia import abrir_persistencia
-from copiloto.memoria.registro import RegistroDeAcoes
+from copiloto.memoria.registro import RegistroDeAcoes, abrir_registro
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +36,7 @@ class Dependencias:
     grafo: CompiledStateGraph
     banco: Banco
     store: BaseStore
+    registro: RegistroDeAcoes
     login: LoginGoogle | None = None  # None: sem login, só visitantes
     teto: TetoDiario = SEM_TETO
 
@@ -50,6 +51,7 @@ class Recursos:
     store: BaseStore
     checkpointer: BaseCheckpointSaver
     busca_web: BaseTool | None
+    registro: RegistroDeAcoes  # no DynamoDB (TABELA_ACOES) ou no store
     ferramentas: dict[str, BaseTool]  # as do servidor MCP do banco, com o cliente da sessão
 
 
@@ -94,10 +96,12 @@ async def abrir_recursos(cfg: Configuracoes) -> AsyncIterator[Recursos]:
         log.info(
             "Persistência: %s. Trechos indexados agora: %d.", "Postgres" if cfg.database_url else "memória", indexados
         )
+        registro = abrir_registro(store, cfg.tabela_acoes, cfg.fila_endpoint)
+        log.info("Registro de ações: %s.", f"DynamoDB ({cfg.tabela_acoes})" if cfg.tabela_acoes else "store")
         with abrir_banco(cfg.database_url) as banco:
-            async with ferramentas_do_banco(banco, RegistroDeAcoes(store), cfg.mcp_url) as ferramentas:
+            async with ferramentas_do_banco(banco, registro, cfg.mcp_url) as ferramentas:
                 log.info("Ferramentas do banco por MCP: %s.", cfg.mcp_url or "servidor neste processo")
-                yield Recursos(modelo, reservas, banco, store, checkpointer, busca_web, ferramentas)
+                yield Recursos(modelo, reservas, banco, store, checkpointer, busca_web, registro, ferramentas)
 
 
 @asynccontextmanager
@@ -114,7 +118,7 @@ async def abrir_dependencias(cfg: Configuracoes | None = None) -> AsyncIterator[
             store=r.store,
             checkpointer=r.checkpointer,
             busca_web=r.busca_web,
-            ferramentas=r.ferramentas,
+            ferramentas=r.ferramentas,  # já com o registro de ações (DynamoDB ou store)
             transporte=transporte,  # sem ele, os especialistas rodam aqui mesmo
         )
         log.info("Especialistas: %s.", "nos workers, pelas filas" if transporte else "no processo da API")
@@ -122,4 +126,4 @@ async def abrir_dependencias(cfg: Configuracoes | None = None) -> AsyncIterator[
             log.warning("Sem GOOGLE_CLIENT_ID: API sem login, todos entram como o atendente demo.")
         login = login_google(cfg.google_client_id) if cfg.google_client_id else None
         teto = TetoDiario(cfg.teto_diario_visitantes, cfg.teto_diario_por_atendente)
-        yield Dependencias(grafo=grafo, banco=r.banco, store=r.store, login=login, teto=teto)
+        yield Dependencias(grafo=grafo, banco=r.banco, store=r.store, registro=r.registro, login=login, teto=teto)

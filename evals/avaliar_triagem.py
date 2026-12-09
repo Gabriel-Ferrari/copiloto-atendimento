@@ -20,7 +20,7 @@ from copiloto.config import Configuracoes
 from copiloto.dados.banco_em_memoria import BancoEmMemoria
 from copiloto.dependencias import criar_modelo
 from copiloto.ferramentas.conexao import ferramentas_diretas
-from copiloto.memoria.registro import RegistroDeAcoes
+from copiloto.memoria.registro import RegistroNoStore
 
 CASOS = Path(__file__).with_name("triagem.jsonl")
 
@@ -32,7 +32,7 @@ async def main() -> None:
     if (modelo := criar_modelo(cfg.modelo, cfg, rate_limiter=ritmo)) is None:
         raise SystemExit(f"Falta a chave do provedor de {cfg.modelo}.")
     banco = BancoEmMemoria.do_arquivo()
-    especialistas = especialistas_do_banco(ferramentas_diretas(banco, RegistroDeAcoes(InMemoryStore())), banco)
+    especialistas = especialistas_do_banco(ferramentas_diretas(banco, RegistroNoStore(InMemoryStore())), banco)
     triagem = Triagem(modelo, especialistas)
 
     casos = [json.loads(linha) for linha in CASOS.read_text(encoding="utf-8").splitlines() if linha.strip()]

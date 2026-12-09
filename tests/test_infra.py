@@ -260,6 +260,32 @@ def test_api_so_publica_no_topico_e_o_worker_so_consome(recursos):
     assert any("bedrock:InvokeModel" in acoes(d) for d in do_worker)
 
 
+def test_registro_de_acoes_no_dynamodb_com_menor_privilegio(recursos):
+    [tabela_id] = ids_do_tipo(recursos, "AWS::DynamoDB::Table")
+    tabela = recursos[tabela_id]["Properties"]
+    # as chaves que o registro.py usa na escrita condicional
+    assert tabela["KeySchema"] == [
+        {"AttributeName": "cliente_id", "KeyType": "HASH"},
+        {"AttributeName": "acao", "KeyType": "RANGE"},
+    ]
+    assert tabela["BillingMode"] == "PAY_PER_REQUEST"
+    for nome in ("web", "worker"):
+        assert ambiente(recursos, nome)["TABELA_ACOES"] == {"Ref": tabela_id}
+        dynamo = [d for d in declaracoes_da_role(recursos, nome) if any(a.startswith("dynamodb:") for a in acoes(d))]
+        # ler, gravar uma nova e listar; ninguém altera nem apaga uma ação
+        assert {a for d in dynamo for a in acoes(d)} == {"dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query"}
+        assert all(r == {"Fn::GetAtt": [tabela_id, "Arn"]} for d in dynamo for r in _lista(d["Resource"]))
+
+
+def test_worker_tem_tempo_de_terminar_o_que_pegou(recursos):
+    # o ECS manda SIGTERM e espera isto antes do SIGKILL; o padrão (30 s) é menos que um agente lento
+    assert conteiner(recursos, "worker")["StopTimeout"] == 120
+
+
+def _lista(valor):
+    return valor if isinstance(valor, list) else [valor]
+
+
 def test_alarme_quando_a_dlq_recebe_pedido(recursos):
     [alarme] = [a for a in do_tipo(recursos, "AWS::CloudWatch::Alarm") if "dlq" in a.get("AlarmName", "")]
     assert alarme["Threshold"] == 1 and alarme["ComparisonOperator"] == "GreaterThanOrEqualToThreshold"

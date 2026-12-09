@@ -21,6 +21,9 @@ from copiloto.config import Configuracoes
 TENTATIVAS = 3  # recebimentos de uma mensagem antes de ela ir para a DLQ
 # a cópia no Redis só poupa a ida à fila quando o nó roda de novo; a que vale fica no store do worker
 GUARDA_SEGUNDOS = 24 * 3600
+# a trava de um pedido em andamento: a visibilidade da fila na AWS (filas.ts), mais que o nó espera (120 s). Se o worker
+# cair, ela vence sozinha
+TRAVA_SEGUNDOS = 300
 
 
 def correlacao(corpo: Mapping[str, Any]) -> str:
@@ -89,6 +92,15 @@ class Transporte:
         await self.redis.set(f"copiloto:resposta:{chave}", dados, ex=GUARDA_SEGUNDOS)
         await self.redis.publish(_canal(chave), dados)
 
+    async def travar(self, chave: str, dono: str) -> bool:
+        """SET NX: só um worker roda o pedido. False quando outro já está rodando."""
+        return bool(await self.redis.set(_trava(chave), dono, nx=True, ex=TRAVA_SEGUNDOS))
+
+    async def soltar(self, chave: str, dono: str) -> None:
+        # shortcut: ler e apagar não é atômico; se a trava vencer no meio e outro a pegar, trocar por um script Lua
+        if await self.redis.get(_trava(chave)) == dono.encode():
+            await self.redis.delete(_trava(chave))
+
     async def avisar(self, chave: str, aviso: dict[str, Any]) -> None:
         # só publica, sem guardar: o pedido repetido recebe só a resposta, sem repetir passos no painel nem consumo
         await self.redis.publish(_canal(chave), json.dumps(aviso))
@@ -96,6 +108,10 @@ class Transporte:
 
 def _canal(chave: str) -> str:
     return f"copiloto:respostas:{chave}"
+
+
+def _trava(chave: str) -> str:
+    return f"copiloto:trava:{chave}"
 
 
 def criar_filas(

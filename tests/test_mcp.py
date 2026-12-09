@@ -7,7 +7,7 @@ from langgraph.types import Command
 from copiloto.ferramentas.conexao import ferramentas_do_banco
 from copiloto.ferramentas.servidor import criar_servidor
 from copiloto.grafo.montagem import montar_grafo
-from copiloto.memoria.registro import RegistroDeAcoes
+from copiloto.memoria.registro import RegistroNoStore
 
 from .conftest import chamada, modelo
 
@@ -26,13 +26,13 @@ FERRAMENTAS = {
 
 
 async def test_servidor_expoe_as_ferramentas_com_o_cliente_no_esquema(banco, store):
-    ferramentas = await criar_servidor(banco, RegistroDeAcoes(store)).list_tools()
+    ferramentas = await criar_servidor(banco, RegistroNoStore(store)).list_tools()
     assert {f.name for f in ferramentas} == FERRAMENTAS
     assert all("cliente_id" in f.inputSchema["required"] for f in ferramentas)
 
 
 async def test_modelo_nao_ve_o_cliente_e_vale_o_da_sessao(banco, store, ana):
-    async with ferramentas_do_banco(banco, RegistroDeAcoes(store)) as ferramentas:
+    async with ferramentas_do_banco(banco, RegistroNoStore(store)) as ferramentas:
         assert set(ferramentas) == FERRAMENTAS
         assert all("cliente_id" not in f.args for f in ferramentas.values())
 
@@ -60,7 +60,7 @@ async def test_modelo_nao_ve_o_cliente_e_vale_o_da_sessao(banco, store, ana):
 
 
 async def test_acao_sensivel_pelo_mcp_pausa_e_roda_depois_da_aprovacao(banco, store, ana):
-    async with ferramentas_do_banco(banco, RegistroDeAcoes(store)) as ferramentas:
+    async with ferramentas_do_banco(banco, RegistroNoStore(store)) as ferramentas:
         grafo = montar_grafo(
             modelo=modelo(
                 [chamada("bloquear_cartao", final_cartao="4821", motivo="perdi"), AIMessage("Ana, bloqueei o cartão.")]
@@ -78,4 +78,4 @@ async def test_acao_sensivel_pelo_mcp_pausa_e_roda_depois_da_aprovacao(banco, st
 
         await grafo.ainvoke(Command(resume={"decisions": [{"type": "approve"}]}), config, context=ana)
         assert banco.buscar_cliente("c-001").cartao("4821").status == "bloqueado"
-        assert RegistroDeAcoes(store).buscar("c-001", "bloqueio", "4821")["protocolo"].startswith("BLO-")
+        assert RegistroNoStore(store).buscar("c-001", "bloqueio", "4821")["protocolo"].startswith("BLO-")

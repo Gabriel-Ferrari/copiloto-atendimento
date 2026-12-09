@@ -5,6 +5,7 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import { Construct } from 'constructs';
+import { Acoes } from './acoes';
 import { Api } from './api';
 import { Banco } from './banco';
 import { Filas } from './filas';
@@ -12,6 +13,7 @@ import { Redis } from './redis';
 
 export interface WorkerProps {
     readonly api: Api;
+    readonly acoes: Acoes;
     readonly banco: Banco;
     readonly filas: Filas;
     readonly redis: Redis;
@@ -27,7 +29,7 @@ export class Worker extends Construct {
 
     constructor(scope: Construct, id: string, props: WorkerProps) {
         super(scope, id);
-        const { api, banco, filas, redis } = props;
+        const { api, acoes, banco, filas, redis } = props;
 
         this.logs = new logs.LogGroup(this, 'Logs', {
             retention: logs.RetentionDays.ONE_WEEK,
@@ -50,6 +52,9 @@ export class Worker extends Construct {
             // Os mesmos modelos, banco, chaves e Redis da API; o worker não publica no tópico.
             environment: api.ambienteComum,
             secrets: api.segredosComuns,
+            // Ao parar a tarefa (deploy, menos tarefas), o ECS manda SIGTERM e espera isto antes do SIGKILL: o worker
+            // termina os pedidos que pegou (o máximo do Fargate; o padrão é 30 s, menos que um agente lento).
+            stopTimeout: cdk.Duration.seconds(120),
         });
 
         this.servico = new ecs.FargateService(this, 'Servico', {
@@ -69,6 +74,7 @@ export class Worker extends Construct {
             fila.grantConsumeMessages(tarefa.taskRole);
         }
         api.bedrock.attachToRole(tarefa.taskRole);
+        acoes.permitir(tarefa.taskRole); // as ferramentas dos especialistas rodam aqui
         banco.instancia.connections.allowDefaultPortFrom(this.servico, 'Worker');
         redis.conexoes.allowDefaultPortFrom(this.servico, 'Worker');
 

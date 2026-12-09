@@ -38,7 +38,7 @@ from copiloto.grafo.nos import (
 )
 from copiloto.memoria.cliente import consolidador, ferramenta_lembrar
 from copiloto.memoria.conhecimento import ferramenta_conhecimento
-from copiloto.memoria.registro import RegistroDeAcoes
+from copiloto.memoria.registro import RegistroNoStore
 
 # falhas passageiras do provedor (429, 500): o nó roda de novo; as ações sensíveis não duplicam por causa do registro
 RETENTATIVA = RetryPolicy(max_attempts=3, initial_interval=1.0)
@@ -57,7 +57,7 @@ def montar_grafo(
     ferramentas: Mapping[str, BaseTool] | None = None,
     transporte: Transporte | None = None,
 ) -> CompiledStateGraph:
-    ferramentas = ferramentas or ferramentas_diretas(banco, RegistroDeAcoes(store))
+    ferramentas = ferramentas or ferramentas_diretas(banco, RegistroNoStore(store))
     especialistas = especialistas or especialistas_do_banco(ferramentas, banco)
     comuns = [
         ferramenta_conhecimento(store),
