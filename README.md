@@ -567,12 +567,18 @@ a role que o GitHub Actions assume para publicar (ver [Publicar pelo GitHub Acti
     Secrets Manager, IAM do Bedrock, das filas, das tabelas e das Lambdas, CloudFront sem cache na API, escala e
     desligamento do worker, alarme da DLQ, o barramento e as regras da auditoria, o coletor do rastreio e a role do
     GitHub Actions. Sem o template, esses testes são pulados.
-- **Testes do front:** `cd web && npx ng test --watch=false` roda 13 testes no Vitest, com o `fetch` falso:
+- **Testes do front:** `cd web && npx ng test --watch=false` roda 33 testes no Vitest, com o `fetch` e o
+  `HttpClient` falsos:
   - o `postSse`: evento partido entre dois pedaços da rede, `\r\n`, várias linhas de `data` e o erro da API com
     a mensagem para o atendente (429, 422 e HTTP sem JSON);
   - o `AtendimentoService`: o rascunho ao vivo na ordem da triagem, o texto antes de uma ferramenta que sai, a
     parte pronta que não muda mais, o texto do `juntar` acima das partes, o erro no meio do fluxo e o 401 que
-    devolve o atendente a visitante.
+    devolve o atendente a visitante;
+  - o componente `Decisao`, pela tela: aprovar ou editar o rascunho, Ctrl+Enter, a fonte que não veio da base,
+    recusar com ou sem motivo, a correção que manda só o campo que mudou, o campo apagado que trava a aprovação e,
+    com várias ações, uma decisão por ação, na ordem;
+  - o `LoginService`: o visitante guardado no navegador, os cabeçalhos em todo pedido e o 401 que só avisa quem
+    entrou com o Google.
 - **Lint:** `ruff check` e `ruff format --check` no Python, e `tsc` na infra.
 - **CI:** o GitHub Actions (`.github/workflows/ci.yml`) roda, a cada push, três jobs: lint e testes do Python, testes e
   build do front, e synth da infra seguido de `tests/test_infra.py`. O `make check` roda o mesmo na máquina. O deploy
