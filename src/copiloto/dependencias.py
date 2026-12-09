@@ -61,11 +61,6 @@ def criar_modelo(nome: str, cfg: Configuracoes, **extra: Any) -> BaseChatModel |
         return init_chat_model(
             nome, max_tokens=8192, config=Config(retries={"total_max_attempts": 1, "mode": "standard"}), **extra
         )
-    if nome.startswith("anthropic:"):
-        if not cfg.anthropic_api_key:
-            log.warning("Sem ANTHROPIC_API_KEY: %s fica fora da fila de modelos.", nome)
-            return None
-        return init_chat_model(nome, api_key=cfg.anthropic_api_key.get_secret_value(), max_tokens=8192, **extra)
     # max_retries=1 é "sem retentativa" no SDK do Google: o modelo sem cota passa a vez ao próximo na hora
     return init_chat_model(
         nome, google_api_key=cfg.google_api_key.get_secret_value(), max_retries=1, timeout=60, **extra

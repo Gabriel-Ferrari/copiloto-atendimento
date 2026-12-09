@@ -12,13 +12,15 @@ class Configuracoes(BaseSettings):
     # o Amazon Nova pelo Bedrock: credenciais da AWS (role da tarefa, ou `aws login` na máquina), sem chave aqui.
     # Os modelos da Anthropic no Bedrock passam pelo Marketplace, que o plano Free da AWS não libera.
     modelo: str = "bedrock_converse:global.amazon.nova-2-lite-v1:0"
-    # tentados em ordem quando o anterior falha: os do nível gratuito do Gemini e, por último, o Claude direto (pago)
+    # tentados em ordem quando o anterior falha. Primeiro o Mistral Large 3, também no Bedrock: foi o melhor reserva
+    # no eval da triagem (56/58). Depois, os do nível gratuito do Gemini, um ponto de atenção: saem quando o Bedrock
+    # provar que dá conta sozinho. A IAM da AWS (infra/lib/api.ts) libera só o Nova e o Mistral.
     modelos_reserva: str = (
+        "bedrock_converse:mistral.mistral-large-3-675b-instruct,"
         "google_genai:gemini-3.5-flash-lite,google_genai:gemini-3.1-flash-lite,google_genai:gemini-3.8-flash,"
         "google_genai:gemini-3.6-flash,google_genai:gemini-4-hydrogen,google_genai:gemma-4-31b-it,"
-        "google_genai:gemma-4-26b-a4b-it,anthropic:claude-haiku-5-5"
+        "google_genai:gemma-4-26b-a4b-it"
     )
-    anthropic_api_key: SecretStr | None = None  # sem ela, os modelos do Claude ficam fora da fila
     modelo_embeddings: str = "gemini-embedding-001"
     dimensoes_embeddings: int = 768
     database_url: str | None = None

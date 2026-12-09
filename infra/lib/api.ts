@@ -20,6 +20,8 @@ import { Redis } from './redis';
  */
 export const PERFIL_BEDROCK = 'global.amazon.nova-2-lite-v1:0';
 const MODELO_BASE = 'amazon.nova-2-lite-v1:0';
+/** O primeiro reserva da fila de modelos (`modelos_reserva` em config.py), sem perfil: chamado na própria Região. */
+export const RESERVA_BEDROCK = 'mistral.mistral-large-3-675b-instruct';
 
 /**
  * Criado à mão antes do primeiro deploy, com as chaves do .env (passo a passo no README).
@@ -144,8 +146,8 @@ export class Api extends Construct {
             remoto.filas.topico.grantPublish(this.servico.taskDefinition.taskRole);
         }
 
-        // Só o Nova pelo perfil global. O perfil pode mandar o pedido para outra Região,
-        // por isso o modelo base vai com Região curinga.
+        // Só o Nova, pelo perfil global, e o Mistral reserva. O perfil pode mandar o pedido para outra Região,
+        // por isso o modelo base do Nova vai com Região curinga; o Mistral roda na Região da stack.
         this.bedrock = new iam.Policy(this, 'Bedrock', {
             statements: [
                 new iam.PolicyStatement({
@@ -153,6 +155,7 @@ export class Api extends Construct {
                     resources: [
                         `arn:aws:bedrock:${stack.region}:${stack.account}:inference-profile/${PERFIL_BEDROCK}`,
                         `arn:aws:bedrock:*::foundation-model/${MODELO_BASE}*`,
+                        `arn:aws:bedrock:${stack.region}::foundation-model/${RESERVA_BEDROCK}`,
                     ],
                 }),
             ],

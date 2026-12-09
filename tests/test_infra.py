@@ -103,7 +103,7 @@ def test_health_check_na_rota_que_nao_chama_o_modelo(recursos):
     assert grupo["HealthCheckPath"] == "/api/saude"
 
 
-def test_bedrock_so_para_o_modelo_da_api(recursos):
+def test_bedrock_so_para_o_modelo_principal_e_o_reserva(recursos):
     politicas = [
         d
         for p in do_tipo(recursos, "AWS::IAM::Policy")
@@ -112,7 +112,8 @@ def test_bedrock_so_para_o_modelo_da_api(recursos):
     ]
     [declaracao] = politicas
     assert "*" not in declaracao["Resource"]
-    assert all("nova-2-lite" in json.dumps(r) for r in declaracao["Resource"])
+    assert all("nova-2-lite" in json.dumps(r) or "mistral-large-3" in json.dumps(r) for r in declaracao["Resource"])
+    assert any("mistral-large-3" in json.dumps(r) for r in declaracao["Resource"])
 
 
 def test_cloudfront_entrega_a_api_sem_cache_e_so_em_https(recursos):

@@ -13,13 +13,12 @@ NS_CONSUMO = ("consumo",)
 
 # US$ por milhão de tokens: entrada, entrada lida do cache e saída (que já inclui o raciocínio).
 # Nível pago da API do Gemini em 12/2026 (ai.google.dev/gemini-api/docs/pricing); o nível gratuito não cobra.
-# Claude: API da Anthropic em 12/2026 (claude.com/pricing), sem nível gratuito; preço para pedidos de até 100 mil tokens.
+# Mistral Large 3 no Bedrock: US$ 0,50 e 1,50 (aws.amazon.com/bedrock/pricing, 12/2026), sem desconto de cache.
 # shortcut: preços do Bedrock (perfil global) tirados de agregadores, não da AWS; conferir em aws.amazon.com/bedrock/pricing
 PRECOS = {
     "gemini-3.5-flash-lite": (0.30, 0.03, 2.50),
-    "claude-haiku-5-5": (0.10, 0.01, 0.50),
-    "global.anthropic.claude-haiku-5-5": (0.10, 0.01, 0.50),
     "global.amazon.nova-2-lite-v1:0": (0.30, 0.075, 2.50),
+    "mistral.mistral-large-3-675b-instruct": (0.50, 0.50, 1.50),
 }
 
 

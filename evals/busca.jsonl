@@ -1,0 +1,28 @@
+{"pergunta": "quais pacotes de tarifa o banco oferece?", "esperado": "conta/Pacotes de serviços"}
+{"pergunta": "quanto custa a cesta de serviços mais completa", "esperado": "conta/Pacotes de serviços"}
+{"pergunta": "quanto pago por uma TED fora do pacote", "esperado": "conta/Tarifas avulsas"}
+{"pergunta": "tem tarifa para tirar extrato no caixa?", "esperado": "conta/Tarifas avulsas"}
+{"pergunta": "quero mudar meu pacote para um mais barato", "esperado": "conta/Troca de pacote"}
+{"pergunta": "em quanto tempo vale a troca de pacote", "esperado": "conta/Troca de pacote"}
+{"pergunta": "perdi meu cartão, o que acontece quando bloqueia?", "esperado": "cartoes/Bloqueio por perda, roubo ou fraude"}
+{"pergunta": "roubaram meu cartão, consigo desbloquear depois?", "esperado": "cartoes/Bloqueio por perda, roubo ou fraude"}
+{"pergunta": "apareceu uma compra que eu não fiz na fatura", "esperado": "cartoes/Contestação de compra não reconhecida"}
+{"pergunta": "quanto tempo demora a análise de uma compra contestada", "esperado": "cartoes/Contestação de compra não reconhecida"}
+{"pergunta": "como aumento o limite do cartão de crédito", "esperado": "cartoes/Limite do cartão de crédito"}
+{"pergunta": "meu limite do cartão diminuiu, por quê?", "esperado": "cartoes/Limite do cartão de crédito"}
+{"pergunta": "quando fecha e quando vence minha fatura", "esperado": "cartoes/Fatura"}
+{"pergunta": "paguei a fatura e não baixou", "esperado": "cartoes/Fatura"}
+{"pergunta": "o banco pode me pedir a senha por telefone?", "esperado": "seguranca/O banco nunca pede"}
+{"pergunta": "me pediram o código do SMS dizendo ser do banco", "esperado": "seguranca/O banco nunca pede"}
+{"pergunta": "me ligaram dizendo ser da central de segurança do banco", "esperado": "seguranca/Golpe da falsa central"}
+{"pergunta": "recebi ligação falando de compra suspeita e pedindo para transferir", "esperado": "seguranca/Golpe da falsa central"}
+{"pergunta": "caí num golpe, o que eu faço agora?", "esperado": "seguranca/O que fazer depois de um golpe"}
+{"pergunta": "devo fazer boletim de ocorrência depois de golpe?", "esperado": "seguranca/O que fazer depois de um golpe"}
+{"pergunta": "qual o limite do pix à noite", "esperado": "pix/Limites do Pix"}
+{"pergunta": "aumentei o limite do pix e não liberou ainda", "esperado": "pix/Limites do Pix"}
+{"pergunta": "fui enganado e mandei um pix para um golpista, dá para recuperar?", "esperado": "pix/Devolução por golpe ou fraude (MED)"}
+{"pergunta": "qual o prazo para pedir devolução de pix por fraude", "esperado": "pix/Devolução por golpe ou fraude (MED)"}
+{"pergunta": "mandei um pix para a pessoa errada sem querer", "esperado": "pix/Pix enviado por engano"}
+{"pergunta": "digitei a chave errada no pix, como peço de volta?", "esperado": "pix/Pix enviado por engano"}
+{"pergunta": "como cancelo um pix agendado", "esperado": "pix/Pix agendado"}
+{"pergunta": "o pix programado para amanhã vai sair se eu não tiver saldo?", "esperado": "pix/Pix agendado"}

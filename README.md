@@ -310,10 +310,15 @@ estão em [docs/filas.md](docs/filas.md).
 
 ### Custo e teto
 
-- **Fila de modelos:** primeiro o Amazon Nova 2 Lite pelo Bedrock. Quando ele falha (limite, alta demanda), o
-  próximo responde: os modelos do nível gratuito do Gemini e, por último, o Claude Haiku 5.5, pago, só com
-  `ANTHROPIC_API_KEY`. O Gemini roda sem retentativa própria, para o modelo sem cota passar a vez na hora. A
-  retentativa fica por fora da fila inteira (`ModelRetryMiddleware` e `RetryPolicy` nos nós).
+- **Fila de modelos:** tudo no Bedrock primeiro. O Amazon Nova 2 Lite responde; quando ele falha (limite, alta
+  demanda), o Mistral Large 3, também no Bedrock, assume. Depois deles vêm os modelos do nível gratuito do Gemini, um
+  ponto de atenção: saem quando o Bedrock provar que dá conta sozinho. O Gemini roda sem retentativa própria, para o
+  modelo sem cota passar a vez na hora. A retentativa fica por fora da fila inteira (`ModelRetryMiddleware` e
+  `RetryPolicy` nos nós).
+- **Por que o Mistral de reserva:** no eval da triagem (58 casos), o Mistral Large 3 fez 56/58, o Qwen3 235B 54/58,
+  o Nova Pro 53/58 (o mesmo do Nova 2 Lite) e o gpt-oss-120b quebrou o formato da saída. No fluxo completo, com as
+  ferramentas, o Qwen inventou saldo e prazo, e o Mistral inventou uma fonte. O Mistral é de outro fornecedor, então
+  uma falha do Nova não derruba os dois, e custa US$ 0,50 e 1,50 por milhão de tokens.
 - **Menos chamadas:** a triagem por regra não chama o modelo. O `ModelCallLimitMiddleware` limita cada especialista
   a 8 chamadas ao modelo por execução, contra laço de ferramentas.
 - **Custo visível:** cada atendimento soma os tokens e o custo estimado pela tabela de `consumo.py`. O total aparece
@@ -357,6 +362,11 @@ AWS (marcado no código).
   o veredito (boa ou com problema) nos 12. Sem nenhum erro por critério: Gemini 4 Hydrogen 12/12 (o padrão), Gemini
   3.6 Flash 10/12 e Nova Pro 8/12. Os erros foram o mesmo defeito contado em dois critérios ou, no Nova Pro, um
   pedido indevido que passou.
+
+- **Busca da base:** `evals/avaliar_busca.py` compara modelos de embeddings em 28 perguntas no jeito do cliente
+  (`evals/busca.jsonl`), cada uma com o trecho da base que deveria aparecer. A ferramenta devolve 3 trechos, então o
+  que conta é o certo estar entre eles. Último resultado: Gemini (768) 28/28 entre os 3 e 27/28 em primeiro; Titan
+  v2 28/28 e 26/28 com 1024 ou 512 dimensões, e 27/28 e 24/28 com 256.
 
 **Trade-off.** Os evals chamam o modelo de verdade, então ficam fora do CI. A concordância do juiz com o atendente é
 um sinal aproximado: as revisões guardadas vêm de testes, em que quem testa aprova rascunhos com defeito. Na última
@@ -423,7 +433,7 @@ flowchart LR
     redis -- SUBSCRIBE --> api
     api & worker --> rds
     api & worker -- "escrita condicional" --> dynamo[("DynamoDB<br/>registro de ações")]
-    api & worker --> bedrock["Bedrock<br/>Nova 2 Lite"]
+    api & worker --> bedrock["Bedrock<br/>Nova 2 Lite e Mistral Large 3"]
     api & worker -. "reserva e embeddings" .-> gemini[Gemini]
     sm["Secrets Manager"] -. "chaves e senha do banco" .-> api & worker
     api & worker -. "logs e métricas" .-> cw["CloudWatch<br/>painel e alarme"]
@@ -479,7 +489,8 @@ Tudo fica em `infra/` (CDK em TypeScript), numa stack só, `Copiloto`:
 - **Lint:** `ruff check` e `ruff format --check` no Python, e `tsc` na infra.
 - **CI:** o GitHub Actions (`.github/workflows/ci.yml`) roda, a cada push, três jobs: lint e testes do Python, build
   do front, e synth da infra seguido de `tests/test_infra.py`. O `make check` roda o mesmo na máquina.
-- **Evals:** `uv run python evals/avaliar_triagem.py` e `make juiz` (com `--casos`, a calibração do juiz), descritos em [Avaliação](#avaliação).
+- **Evals:** `uv run python evals/avaliar_triagem.py`, `evals/avaliar_busca.py` e `make juiz` (com `--casos`, a
+  calibração do juiz), descritos em [Avaliação](#avaliação).
 
 ## Como rodar
 
@@ -576,7 +587,9 @@ worker, e os especialistas rodam dentro da API.
 - **Apagar um fato** tira o fato da memória, mas o texto pode seguir no histórico da conversa em que foi dito.
 - **Infra de demonstração:** RDS e Redis numa zona só, sem réplica, sem domínio próprio, e uma conexão ao Postgres
   para o checkpointer e outra para o store, sem pool.
-- **Embeddings no Gemini:** mesmo com o Bedrock, a busca por significado depende da chave do Gemini.
+- **Embeddings no Gemini:** mesmo com o Bedrock, a busca por significado depende da chave do Gemini. O Titan
+  Embeddings v2, do Bedrock, empatou no eval da busca (28/28 entre os 3 primeiros, com 1024 ou 512 dimensões), mas a
+  troca reindexa a base e a memória dos clientes; fica para quando o Gemini sair de vez.
 
 ## Próximos passos
 
@@ -614,6 +627,10 @@ O projeto segue em andamento. O que já foi feito está marcado; o resto não te
 - [ ] Login com o Cognito, com o Google federado.
 
 **AWS e filas**
+- [x] Tudo no Bedrock primeiro: o Mistral Large 3 de reserva do Nova, escolhido pelo eval da triagem, e o Claude
+      fora da fila.
+- [ ] Tirar o Gemini quando o Bedrock der conta sozinho: os embeddings no Titan v2 (reindexando a base e a memória)
+      e um juiz fora do Gemini, conferido pelos casos rotulados.
 - [x] Deploy em CDK: Bedrock, ECS Fargate (API e worker), RDS com pgvector, SNS e SQS com DLQ, ElastiCache e
       CloudFront.
 - [x] Especialista remoto por fila e resposta por Redis pub/sub com correlation id.
