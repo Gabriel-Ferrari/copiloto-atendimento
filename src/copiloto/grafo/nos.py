@@ -150,8 +150,11 @@ def no_juntar(redator: Runnable, banco: Banco, acoes: frozenset[str] = frozenset
             for t in prazos_e_valores_sem_fonte(sugestao, consultado, ditos_pelo_cliente)
         ]
         alertas += [f"Pede ao cliente o que o banco nunca pede: {d}" for d in pedidos_de_dado_sensivel(sugestao)]
-        if not any(c["ferramenta"] in acoes for c in consultas):  # aprovada ou recusada, a ação vira consulta
-            alertas += [f"Fala de uma ação que não rodou: {t}" for t in acoes_faladas(sugestao)]
+        # por assunto: o bloqueio que rodou em cartões não sustenta o "vou pedir a devolução" do Pix. Aprovada ou
+        # recusada, a ação vira consulta
+        for _, p in partes:
+            if not any(c["ferramenta"] in acoes for c in p["consultas"]):
+                alertas += [f"Fala de uma ação que não rodou: {t}" for t in acoes_faladas(sem_markdown(p["texto"]))]
         return {"sugestao": sugestao, "alertas": alertas, "consultas": consultas}
 
     return juntar

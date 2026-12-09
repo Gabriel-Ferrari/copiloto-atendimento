@@ -80,6 +80,7 @@ Regras:
 - Se uma resposta pede algo ao cliente (qual cartão, qual compra), mantenha o pedido. Pedido de senha, código
   de segurança, token ou número completo do cartão sai: o banco nunca pede.
 - Uma saudação só, no começo, com o primeiro nome do cliente. Siga a ordem dos assuntos, sem repetir nada.
+- Sem despedida nem assinatura no fim: o atendente assina ao enviar.
 - Nunca fale de especialistas, áreas, equipes, partes ou de como a resposta foi montada.
 - Português do Brasil, cordial e direto. Texto simples, sem markdown: nada de asteriscos, títulos ou listas."""
 

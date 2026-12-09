@@ -82,6 +82,14 @@ async def test_acao_com_id_que_nao_existe_avisa_o_atendente(montar, store, ana):
     )
 
 
+async def test_acao_prometida_sem_ferramenta_vira_alerta(montar, ana):
+    # conversa real da demo: o Pix escreveu "vou pedir a devolução" sem chamar a ação
+    grafo = montar([AIMessage("Ana, vou pedir a devolução por golpe. Aguarde um momento.")])
+    await grafo.ainvoke({"messages": [HumanMessage("O id do Pix é 19284672")]}, config("t-promessa"), context=ana)
+    (pausa,) = (await grafo.aget_state(config("t-promessa"))).interrupts
+    assert pausa.value["alertas"] == ["Fala de uma ação que não rodou: vou pedir a devolução"]
+
+
 async def test_acao_recusada_nao_roda(montar, store, ana):
     grafo = montar(
         [
