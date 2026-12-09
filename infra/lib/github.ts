@@ -10,8 +10,12 @@ const EMISSOR = 'token.actions.githubusercontent.com';
 const ROLES_DO_CDK = ['deploy', 'file-publishing', 'image-publishing', 'lookup'];
 
 export interface GithubStackProps extends cdk.StackProps {
-    /** `dono/nome` do repositório no GitHub. */
-    readonly repositorio: string;
+    /**
+     * O começo do `sub` que o GitHub põe no token deste repositório (`sub_claim_prefix`), com os IDs do dono e do
+     * repositório: `repo:dono@id/nome@id`. Com os IDs, um repositório apagado e recriado com o mesmo nome por outra
+     * pessoa não herda a role.
+     */
+    readonly prefixoDoSub: string;
 }
 
 /**
@@ -33,12 +37,12 @@ export class GithubStack extends cdk.Stack {
         });
 
         const role = new iam.Role(this, 'Publicacao', {
-            description: `Deploy do copiloto pelo GitHub Actions (${props.repositorio}, ambiente ${AMBIENTE_DO_GITHUB})`,
+            description: `Deploy do copiloto pelo GitHub Actions (${props.prefixoDoSub}, ambiente ${AMBIENTE_DO_GITHUB})`,
             assumedBy: new iam.WebIdentityPrincipal(provedor.oidcProviderArn, {
                 StringEquals: {
                     [`${EMISSOR}:aud`]: 'sts.amazonaws.com',
                     // sem o ambiente no `sub`, qualquer branch ou pull request do repositório assumiria a role
-                    [`${EMISSOR}:sub`]: `repo:${props.repositorio}:environment:${AMBIENTE_DO_GITHUB}`,
+                    [`${EMISSOR}:sub`]: `${props.prefixoDoSub}:environment:${AMBIENTE_DO_GITHUB}`,
                 },
             }),
             maxSessionDuration: cdk.Duration.hours(1),

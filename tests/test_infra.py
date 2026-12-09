@@ -385,7 +385,10 @@ def test_github_so_publica_pelo_ambiente_producao_do_repositorio(github):
     assert confianca["Condition"] == {
         "StringEquals": {
             "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-            "token.actions.githubusercontent.com:sub": "repo:Gabriel-Ferrari/copiloto-atendimento:environment:producao",
+            # o formato imutável, com os IDs do dono e do repositório: é o que o GitHub manda neste repositório
+            "token.actions.githubusercontent.com:sub": (
+                "repo:Gabriel-Ferrari@54036147/copiloto-atendimento@1487646270:environment:producao"
+            ),
         }
     }
     assert role["MaxSessionDuration"] == 3600 and "ManagedPolicyArns" not in role

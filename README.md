@@ -698,7 +698,14 @@ publicar a cada push, e só roda depois do CI passar.
    Para o login do Google, crie também `GOOGLE_CLIENT_ID`. Nenhum dos dois é segredo.
 4. Em Actions > Deploy > Run workflow, publique.
 
-Um fork passa o próprio repositório no passo 1: `cd infra && npx cdk deploy CopilotoGithub -c githubRepo=dono/nome`.
+A role confere o `sub` do token no formato que o GitHub usa neste repositório, com os IDs do dono e do repositório
+(`repo:Gabriel-Ferrari@54036147/copiloto-atendimento@1487646270`): um repositório apagado e recriado com o mesmo nome
+não herda a role. Um fork passa o dele no passo 1:
+
+```bash
+cd infra && npx cdk deploy CopilotoGithub \
+  -c githubSub=$(gh api repos/dono/nome/actions/oidc/customization/sub --jq .sub_claim_prefix)
+```
 
 ## Limitações conhecidas
 

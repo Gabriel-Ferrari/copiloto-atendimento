@@ -16,7 +16,9 @@ const tags = { projeto: 'copiloto-atendimento' };
 
 new CopilotoStack(app, 'Copiloto', { env, tags, googleClientId });
 
-// A role que o GitHub Actions assume para publicar a stack acima. Sobe uma vez (make deploy-github); um fork passa o
-// repositório dele com -c githubRepo=dono/nome.
-const repositorio: string = app.node.tryGetContext('githubRepo') ?? 'Gabriel-Ferrari/copiloto-atendimento';
-new GithubStack(app, 'CopilotoGithub', { env, tags, repositorio });
+// A role que o GitHub Actions assume para publicar a stack acima. Sobe uma vez (make deploy-github). O padrão é o
+// começo do `sub` do token deste repositório, com os IDs do dono e do repositório; um fork passa o dele com
+// -c githubSub=$(gh api repos/dono/nome/actions/oidc/customization/sub --jq .sub_claim_prefix)
+const prefixoDoSub: string =
+    app.node.tryGetContext('githubSub') ?? 'repo:Gabriel-Ferrari@54036147/copiloto-atendimento@1487646270';
+new GithubStack(app, 'CopilotoGithub', { env, tags, prefixoDoSub });
