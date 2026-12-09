@@ -49,6 +49,17 @@ class BancoEmMemoria:
         self._clientes[cliente.id] = cliente
         return cliente
 
+    def renomear_cliente(self, cliente_id: str, nome: str) -> Cliente:
+        cliente = self.buscar_cliente(cliente_id)
+        cliente.nome = nome
+        return cliente
+
+    def excluir_cliente(self, cliente_id: str) -> None:
+        self._clientes.pop(cliente_id, None)
+
+    def foi_criado(self, cliente_id: str) -> bool:
+        return cliente_id.partition("@")[0] not in self._padrao
+
     def novo_cliente(self, nome: str, segmento: str, atendente_id: str) -> Cliente:
         """Conta nova do atendente, sem saldo nem movimento, ainda não guardada. Pacote, limites do Pix e cartões
         seguem um cliente do arquivo do mesmo segmento."""

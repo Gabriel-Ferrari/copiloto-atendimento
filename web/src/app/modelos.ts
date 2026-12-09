@@ -4,6 +4,7 @@ export interface ClienteResumo {
   id: string;
   nome: string;
   segmento: string;
+  criado: boolean; // false: cópia de um cliente de exemplo, que não muda de nome nem sai
 }
 
 export interface MensagemDaConversa {
@@ -42,6 +43,7 @@ export interface PendenciaDeRevisao {
 export interface AcaoPendente {
   nome: string;
   args: Record<string, unknown>;
+  descricao: string;
 }
 
 export interface PendenciaDeAcoes {
@@ -82,6 +84,7 @@ const ROTULOS: Record<string, string> = {
   ultimos_pix: 'Últimos Pix',
   consultar_limites_pix: 'Limites de Pix',
   solicitar_devolucao_med: 'Pedir devolução (MED)',
+  pedir_devolucao_por_engano: 'Pedir devolução por engano',
   consultar_saldo: 'Consultar saldo',
   consultar_pacote: 'Consultar pacote',
   buscar_conhecimento: 'Base de conhecimento',
@@ -99,6 +102,7 @@ const ROTULOS: Record<string, string> = {
   bloqueio: 'Bloqueio de cartão',
   contestacao: 'Contestação',
   med: 'Devolução de Pix (MED)',
+  engano: 'Devolução de Pix por engano',
 };
 
 export function rotulo(nome: string): string {

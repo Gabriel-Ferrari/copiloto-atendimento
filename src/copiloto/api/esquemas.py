@@ -9,13 +9,17 @@ class ClienteResumo(BaseModel):
     id: str
     nome: str
     segmento: str
+    criado: bool  # False: cópia de um cliente do arquivo, que não muda de nome nem sai
 
 
-class NovoCliente(BaseModel):
+class NomeDoCliente(BaseModel):
     # o nome vai para o prompt dos agentes: só letras, espaço, apóstrofo e hífen, sem quebra de linha
     nome: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80, pattern=r"^[A-Za-zÀ-ÖØ-öø-ÿ' -]+$")
     ]
+
+
+class NovoCliente(NomeDoCliente):
     segmento: str = Field(max_length=40)
 
 

@@ -61,6 +61,24 @@ class BancoPostgres:
             self._inserir(conexao, cliente, se_existir=sql.SQL("DO NOTHING"))
         return cliente
 
+    def renomear_cliente(self, cliente_id: str, nome: str) -> Cliente:
+        # só o nome muda, num UPDATE: um cartão bloqueado ao mesmo tempo num worker não volta atrás
+        consulta = sql.SQL(
+            "UPDATE {} SET dados = dados || jsonb_build_object('nome', %s::text) WHERE id = %s RETURNING dados"
+        )
+        with self._pool.connection() as conexao:
+            linha = conexao.execute(consulta.format(self._tabela), (nome, cliente_id)).fetchone()
+        if linha is None:
+            raise ClienteNaoEncontrado(cliente_id)
+        return _cliente(linha[0])
+
+    def excluir_cliente(self, cliente_id: str) -> None:
+        with self._pool.connection() as conexao:
+            conexao.execute(sql.SQL("DELETE FROM {} WHERE id = %s").format(self._tabela), (cliente_id,))
+
+    def foi_criado(self, cliente_id: str) -> bool:
+        return self._semente.foi_criado(cliente_id)
+
     def bloquear_cartao(self, cliente_id: str, final: str) -> Cartao:
         self.buscar_cliente(cliente_id)  # cria a cópia do atendente, se for o primeiro uso dela
         with self._pool.connection() as conexao, conexao.transaction():

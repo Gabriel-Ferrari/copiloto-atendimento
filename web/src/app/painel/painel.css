@@ -193,12 +193,6 @@ pre {
   color: var(--perigo);
 }
 
-.fatos .perigo {
-  border-color: var(--perigo);
-  background: var(--perigo);
-  color: #fff;
-}
-
 .fatos li:last-child {
   border-bottom: 0;
 }

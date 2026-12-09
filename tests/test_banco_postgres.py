@@ -45,6 +45,16 @@ def test_cada_atendente_ganha_a_sua_copia_e_api_e_worker_veem_o_mesmo_estado(poo
     assert worker.buscar_cliente(novo.id).nome == "Diego Teste"
     assert [c.id for c in worker.listar_clientes("visitante-a")][-1] == novo.id
     assert novo.id not in [c.id for c in worker.listar_clientes("visitante-b")]
+    assert (api.foi_criado(ana_a), api.foi_criado(novo.id)) == (False, True)
+
+    worker.bloquear_cartao(novo.id, novo.cartoes[0].final)
+    assert api.renomear_cliente(novo.id, "Diego Souza").nome == "Diego Souza"
+    renomeado = worker.buscar_cliente(novo.id)
+    assert (renomeado.nome, renomeado.cartoes[0].status) == ("Diego Souza", "bloqueado")  # o resto não volta atrás
+    api.excluir_cliente(novo.id)
+    assert novo.id not in [c.id for c in worker.listar_clientes("visitante-a")]
+    with pytest.raises(ClienteNaoEncontrado):
+        worker.renomear_cliente(novo.id, "Diego Souza")
 
     # subir de novo não volta a cópia ao que está no arquivo
     assert BancoPostgres(pool, BancoEmMemoria.do_arquivo(), tabela).buscar_cliente(ana_a).cartao("1937").status == (

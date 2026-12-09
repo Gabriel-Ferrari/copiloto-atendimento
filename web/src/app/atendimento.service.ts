@@ -104,6 +104,40 @@ export class AtendimentoService {
     return true;
   }
 
+  /** Troca o nome de um cliente criado pelo atendente. Devolve se deu certo. */
+  async renomearCliente(id: string, nome: string): Promise<boolean> {
+    this.ocupado.set(true);
+    this.erro.set(null);
+    try {
+      const cliente = await firstValueFrom(this.http.patch<ClienteResumo>(`/api/clientes/${id}`, { nome }));
+      this.clientes.update((todos) => todos.map((c) => (c.id === id ? cliente : c)));
+      this.cliente.update((aberto) => (aberto?.id === id ? cliente : aberto));
+      return true;
+    } catch {
+      this.erro.set('Não deu para trocar o nome. Use só letras e tente de novo.');
+      return false;
+    } finally {
+      this.ocupado.set(false);
+    }
+  }
+
+  /** Exclui um cliente criado pelo atendente; se ele estava no atendimento aberto, volta para a escolha. */
+  async excluirCliente(id: string): Promise<boolean> {
+    this.ocupado.set(true);
+    this.erro.set(null);
+    try {
+      await firstValueFrom(this.http.delete(`/api/clientes/${id}`));
+      this.clientes.update((todos) => todos.filter((c) => c.id !== id));
+      if (this.cliente()?.id === id) this.novo();
+      return true;
+    } catch {
+      this.erro.set('Não deu para excluir o cliente. Tente de novo.');
+      return false;
+    } finally {
+      this.ocupado.set(false);
+    }
+  }
+
   /** Volta para a escolha de cliente. O atendimento anterior continua salvo no servidor. */
   novo(): void {
     this.cliente.set(null);

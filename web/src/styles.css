@@ -80,6 +80,12 @@ button.primario:hover:not(:disabled) {
   border-color: var(--banco-escuro);
 }
 
+button.perigo {
+  background: var(--perigo);
+  border-color: var(--perigo);
+  color: #fff;
+}
+
 select,
 textarea,
 input {

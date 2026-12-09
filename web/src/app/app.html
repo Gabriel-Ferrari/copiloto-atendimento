@@ -62,13 +62,82 @@
     <ul class="clientes">
       @for (c of atendimento.clientes(); track c.id) {
         <li>
-          <button type="button" class="cliente" (click)="atendimento.iniciar(c)" [disabled]="atendimento.ocupado()">
-            <span class="avatar" aria-hidden="true">{{ iniciais(c.nome) }}</span>
-            <span>
-              <strong>{{ c.nome }}</strong>
-              <small>{{ c.segmento }}</small>
-            </span>
-          </button>
+          @if (editando() === c.id) {
+            <form
+              class="novo editar"
+              (submit)="renomear($event, c.id)"
+              (keydown.escape)="fecharEdicao(c.id)"
+              [attr.aria-label]="'Editar nome de ' + c.nome"
+            >
+              <div class="campos">
+                <label>
+                  Nome completo
+                  <input
+                    [id]="'nome-' + c.id"
+                    name="nome"
+                    [value]="c.nome"
+                    required
+                    minlength="2"
+                    maxlength="80"
+                    pattern="[A-Za-zÀ-ÖØ-öø-ÿ' \-]+"
+                    title="Só letras, espaço, apóstrofo e hífen."
+                    autocomplete="off"
+                  />
+                </label>
+              </div>
+              <div class="botoes">
+                <button type="button" (click)="fecharEdicao(c.id)">Cancelar</button>
+                <button type="submit" class="primario" [disabled]="atendimento.ocupado()">Salvar</button>
+              </div>
+            </form>
+          } @else {
+            <button type="button" class="cliente" (click)="atendimento.iniciar(c)" [disabled]="atendimento.ocupado()">
+              <span class="avatar" aria-hidden="true">{{ iniciais(c.nome) }}</span>
+              <span>
+                <strong>{{ c.nome }}</strong>
+                <small>{{ c.segmento }}</small>
+              </span>
+            </button>
+            @if (!c.criado) {
+              <!-- cópia de um cliente de exemplo: não muda de nome nem sai -->
+            } @else if (excluindo() === c.id) {
+              <div
+                class="confirmar"
+                role="group"
+                [attr.aria-label]="'Confirmar exclusão de ' + c.nome"
+                (keydown.escape)="cancelarExclusao(c.id)"
+              >
+                <small>Excluir {{ c.nome }} de vez? Os atendimentos dele saem junto. Não dá para desfazer.</small>
+                <button type="button" [id]="'manter-' + c.id" (click)="cancelarExclusao(c.id)">Cancelar</button>
+                <button type="button" class="perigo" (click)="excluir(c.id)" [disabled]="atendimento.ocupado()">
+                  Excluir
+                </button>
+              </div>
+            } @else {
+              <div class="acoes-cliente">
+                <button
+                  type="button"
+                  class="discreto"
+                  [id]="'editar-' + c.id"
+                  (click)="abrirEdicao(c.id)"
+                  [disabled]="atendimento.ocupado()"
+                  [attr.aria-label]="'Editar nome de ' + c.nome"
+                >
+                  Editar nome
+                </button>
+                <button
+                  type="button"
+                  class="discreto excluir"
+                  [id]="'excluir-' + c.id"
+                  (click)="pedirExclusao(c.id)"
+                  [disabled]="atendimento.ocupado()"
+                  [attr.aria-label]="'Excluir ' + c.nome"
+                >
+                  Excluir
+                </button>
+              </div>
+            }
+          }
         </li>
       }
       <li [class.formulario]="criando()">
@@ -105,7 +174,13 @@
             </div>
           </form>
         } @else {
-          <button type="button" class="cliente adicionar" (click)="abrirFormulario()" [disabled]="atendimento.ocupado()">
+          <button
+            type="button"
+            id="novo-cliente"
+            class="cliente adicionar"
+            (click)="abrirFormulario()"
+            [disabled]="atendimento.ocupado()"
+          >
             <span class="avatar" aria-hidden="true">+</span>
             <span>
               <strong>Novo cliente</strong>

@@ -194,6 +194,36 @@ h1 {
   grid-column: 1 / -1;
 }
 
+/* editar nome e excluir: só nos clientes criados pelo atendente */
+.acoes-cliente,
+.confirmar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.25rem 0.375rem;
+  margin-top: 0.375rem;
+}
+
+.acoes-cliente button,
+.confirmar button {
+  padding: 0.15rem 0.5rem;
+  font-size: 0.8125rem;
+}
+
+.discreto.excluir:hover:not(:disabled) {
+  color: var(--perigo);
+}
+
+.confirmar small {
+  flex-basis: 100%;
+  color: var(--perigo);
+  text-align: right;
+}
+
+.editar .campos {
+  grid-template-columns: 1fr;
+}
+
 .novo {
   display: flex;
   flex-direction: column;

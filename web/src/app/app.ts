@@ -32,6 +32,10 @@ export class App implements OnInit {
   private readonly injector = inject(Injector);
 
   protected readonly criando = signal(false);
+  /** Cliente criado com o nome em edição. */
+  protected readonly editando = signal<string | null>(null);
+  /** Cliente criado que espera a confirmação para ser excluído. */
+  protected readonly excluindo = signal<string | null>(null);
   /** Painel do "Entrar" aberto, com o botão do Google. */
   protected readonly entrando = signal(false);
   private readonly atendenteId = computed(() => this.login.atendente()?.id);
@@ -71,5 +75,44 @@ export class App implements OnInit {
     const dados = new FormData(evento.target as HTMLFormElement);
     const criou = await this.atendimento.criarCliente(String(dados.get('nome')).trim(), String(dados.get('segmento')));
     if (criou) this.criando.set(false);
+  }
+
+  protected abrirEdicao(id: string): void {
+    this.excluindo.set(null);
+    this.editando.set(id);
+    this.focar(`nome-${id}`);
+  }
+
+  protected fecharEdicao(id: string): void {
+    this.editando.set(null);
+    this.focar(`editar-${id}`);
+  }
+
+  protected async renomear(evento: SubmitEvent, id: string): Promise<void> {
+    evento.preventDefault();
+    const nome = String(new FormData(evento.target as HTMLFormElement).get('nome')).trim();
+    if (await this.atendimento.renomearCliente(id, nome)) this.fecharEdicao(id);
+  }
+
+  protected pedirExclusao(id: string): void {
+    this.editando.set(null);
+    this.excluindo.set(id);
+    this.focar(`manter-${id}`);
+  }
+
+  protected cancelarExclusao(id: string): void {
+    this.excluindo.set(null);
+    this.focar(`excluir-${id}`);
+  }
+
+  protected async excluir(id: string): Promise<void> {
+    if (!(await this.atendimento.excluirCliente(id))) return;
+    this.excluindo.set(null);
+    this.focar('novo-cliente');
+  }
+
+  /** O botão ou campo some e outro entra no lugar: o foco vai para o novo, depois que a tela atualiza. */
+  private focar(id: string): void {
+    afterNextRender(() => document.getElementById(id)?.focus(), { injector: this.injector });
   }
 }

@@ -17,7 +17,7 @@ from copiloto.api.eventos import config_do, executar, pendencia, retomada
 from copiloto.api.login import ATENDENTE_DEMO, Atendente, TokenInvalido, visitante
 from copiloto.consumo import consumo_do_atendimento
 from copiloto.dependencias import Dependencias, abrir_dependencias
-from copiloto.dominio import Cliente, ClienteNaoEncontrado, Contexto, SegmentoDesconhecido, no_escopo
+from copiloto.dominio import Banco, Cliente, ClienteNaoEncontrado, Contexto, SegmentoDesconhecido, no_escopo
 from copiloto.guardrails import mascarar
 from copiloto.memoria.cliente import apagar_lembranca, todas_as_lembrancas
 from copiloto.memoria.registro import RegistroDeAcoes
@@ -63,6 +63,10 @@ async def _sessao(atendimento_id: str, deps: Deps, atendente: Eu) -> Contexto:
     # atendimento de outro atendente responde como se não existisse
     if item is None or item.value["atendente_id"] != atendente.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Atendimento não encontrado.")
+    try:
+        deps.banco.buscar_cliente(item.value["cliente_id"])
+    except ClienteNaoEncontrado:  # o atendente excluiu o cliente: o atendimento some junto
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Atendimento não encontrado.") from None
     return Contexto(**item.value)
 
 
@@ -81,6 +85,18 @@ def _cliente(cliente_id: str, deps: Deps, atendente: Eu) -> str:
 
 
 DoAtendente = Annotated[str, Depends(_cliente)]
+
+
+def _criado(cliente_id: DoAtendente, deps: Deps) -> str:
+    """Só o cliente que o atendente criou muda de nome ou sai. Depois do 404: o de outro atendente nem existe."""
+    if not deps.banco.foi_criado(cliente_id):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Os clientes de exemplo não mudam de nome nem saem. Crie um cliente para isso."
+        )
+    return cliente_id
+
+
+Criado = Annotated[str, Depends(_criado)]
 
 
 async def _dentro_do_teto(deps: Deps, atendente: Eu) -> None:
@@ -128,9 +144,14 @@ def _decisao(decisao: e.DecisaoDeAcao, acao: dict[str, Any]) -> dict[str, Any]:
     return {"type": "edit", "edited_action": {"name": acao["nome"], "args": {**acao["args"], **decisao.args}}}
 
 
-def _resumo(cliente: Cliente) -> e.ClienteResumo:
+def _resumo(cliente: Cliente, banco: Banco) -> e.ClienteResumo:
     # o front vê o id sem o escopo: o atendente sai do pedido, nunca do id
-    return e.ClienteResumo(id=cliente.id.partition("@")[0], nome=cliente.nome, segmento=cliente.segmento)
+    return e.ClienteResumo(
+        id=cliente.id.partition("@")[0],
+        nome=cliente.nome,
+        segmento=cliente.segmento,
+        criado=banco.foi_criado(cliente.id),
+    )
 
 
 @publicas.get("/saude")
@@ -152,15 +173,27 @@ async def quem_sou(atendente: Eu) -> Atendente:
 @rotas.get("/clientes")
 async def listar_clientes(deps: Deps, atendente: Eu) -> list[e.ClienteResumo]:
     """Os do arquivo e os que este atendente criou."""
-    return [_resumo(c) for c in deps.banco.listar_clientes(atendente.id)]
+    return [_resumo(c, deps.banco) for c in deps.banco.listar_clientes(atendente.id)]
 
 
 @rotas.post("/clientes", status_code=status.HTTP_201_CREATED)
 async def criar_cliente(corpo: e.NovoCliente, deps: Deps, atendente: Eu) -> e.ClienteResumo:
     try:
-        return _resumo(deps.banco.criar_cliente(corpo.nome, corpo.segmento, atendente.id))
+        return _resumo(deps.banco.criar_cliente(corpo.nome, corpo.segmento, atendente.id), deps.banco)
     except SegmentoDesconhecido:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Segmento desconhecido.") from None
+
+
+@rotas.patch("/clientes/{cliente_id}")
+async def renomear_cliente(cliente_id: Criado, corpo: e.NomeDoCliente, deps: Deps) -> e.ClienteResumo:
+    return _resumo(deps.banco.renomear_cliente(cliente_id, corpo.nome), deps.banco)
+
+
+@rotas.delete("/clientes/{cliente_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def excluir_cliente(cliente_id: Criado, deps: Deps) -> None:
+    """Os atendimentos dele passam a responder 404; memória e protocolos ficam no store, sem dono que os leia."""
+    deps.banco.excluir_cliente(cliente_id)
+    log.info("Cliente %s excluído.", cliente_id)
 
 
 @rotas.get("/clientes/{cliente_id}/memoria")
@@ -196,7 +229,7 @@ async def ver_atendimento(atendimento_id: str, contexto: Sessao, deps: Deps) -> 
     ]
     return e.Atendimento(
         id=atendimento_id,
-        cliente=_resumo(deps.banco.buscar_cliente(contexto.cliente_id)),
+        cliente=_resumo(deps.banco.buscar_cliente(contexto.cliente_id), deps.banco),
         mensagens=mensagens,
         pendente=pendencia(estado),
         consumo=await consumo_do_atendimento(deps.store, atendimento_id),
