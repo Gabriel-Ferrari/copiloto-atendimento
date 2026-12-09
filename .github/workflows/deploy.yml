@@ -1,0 +1,43 @@
+name: Deploy
+
+# Manual (Actions > Deploy > Run workflow): publicar leva uns 10 minutos e troca as tarefas no ar, então não sai a
+# cada push. Sem chave da AWS guardada: o job troca o token OIDC do GitHub pela role da stack CopilotoGithub.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: ci
+    runs-on: ubuntu-latest
+    # a role só confia em jobs deste ambiente (infra/lib/github.ts)
+    environment: producao
+    permissions:
+      id-token: write # o token OIDC que a AWS troca pela role
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            infra/package-lock.json
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: us-east-2
+      - run: npm ci && npx ng build
+        working-directory: web
+      # GOOGLE_CLIENT_ID é variável, não segredo: o front mostra o botão do Google com ele. Vazia, só visitantes.
+      - run: npm ci && npx cdk deploy Copiloto --require-approval never -c googleClientId="$GOOGLE_CLIENT_ID"
+        working-directory: infra
+        env:
+          GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}

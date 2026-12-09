@@ -1,5 +1,5 @@
 # Atalhos. `make` sozinho sobe tudo local; `make help` lista o resto.
-.PHONY: dev api front banco filas rastreio worker parar sessao-aws studio juiz check lint synth test segredo deploy deploy-google destroy help
+.PHONY: dev api front banco filas rastreio worker parar sessao-aws studio juiz check lint synth test segredo deploy deploy-google deploy-github destroy help
 
 dev: banco sessao-aws web/node_modules ## sobe banco, API (8000) e front (4200) num terminal só; Ctrl+C para
 	$(MAKE) -j2 api front
@@ -47,8 +47,9 @@ synth: web/node_modules infra/node_modules
 	cd web && npx ng build
 	cd infra && npx cdk synth --quiet
 
-test:
+test: web/node_modules
 	uv run pytest
+	cd web && npx ng test --watch=false
 
 # Cria o segredo com as chaves do .env, ou atualiza se já existir; o comando não mostra as chaves.
 # Depois de atualizar, a tarefa no ar só lê o valor novo quando reinicia (um deploy novo, por exemplo).
@@ -60,13 +61,16 @@ segredo: sessao-aws ## guarda GOOGLE_API_KEY e TAVILY_API_KEY do .env no Secrets
 	| aws secretsmanager $$acao copiloto/chaves --secret-string file:///dev/stdin --query Name --output text
 
 deploy: sessao-aws synth ## publica na AWS só com visitantes (uns 20 min na primeira vez)
-	cd infra && npx cdk deploy
+	cd infra && npx cdk deploy Copiloto
 
 deploy-google: sessao-aws synth ## publica na AWS com o login do Google (GOOGLE_CLIENT_ID do .env)
-	cd infra && npx cdk deploy -c googleClientId=$$(grep ^GOOGLE_CLIENT_ID ../.env | cut -d= -f2)
+	cd infra && npx cdk deploy Copiloto -c googleClientId=$$(grep ^GOOGLE_CLIENT_ID ../.env | cut -d= -f2)
+
+deploy-github: sessao-aws synth ## uma vez: a role que o GitHub Actions assume para publicar (OIDC, sem chave)
+	cd infra && npx cdk deploy CopilotoGithub
 
 destroy: sessao-aws ## apaga a stack na AWS (RDS, Fargate e ALB cobram por hora); o segredo fica
-	cd infra && npx cdk destroy
+	cd infra && npx cdk destroy Copiloto
 
 # Instala as dependências do Node só quando o package-lock.json muda.
 web/node_modules infra/node_modules: %/node_modules: %/package-lock.json

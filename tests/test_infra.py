@@ -365,3 +365,37 @@ def test_coletor_do_rastreio_ao_lado_da_app(recursos, nome):
     assert ambiente(recursos, nome)["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://localhost:4318"
     gerenciadas = recursos[tarefa["TaskRoleArn"]["Fn::GetAtt"][0]]["Properties"]["ManagedPolicyArns"]
     assert any("AWSXrayWriteOnlyAccess" in json.dumps(g) for g in gerenciadas)
+
+
+@pytest.fixture(scope="module")
+def github() -> dict:
+    template = RAIZ / "infra/cdk.out/CopilotoGithub.template.json"
+    if not template.exists():
+        pytest.skip("template não existe: rode o synth (README, seção AWS)")
+    return json.loads(template.read_text())["Resources"]
+
+
+def test_github_so_publica_pelo_ambiente_producao_do_repositorio(github):
+    [provedor] = do_tipo(github, "AWS::IAM::OIDCProvider")
+    assert provedor == {"ClientIdList": ["sts.amazonaws.com"], "Url": "https://token.actions.githubusercontent.com"}
+    [role] = do_tipo(github, "AWS::IAM::Role")
+    [confianca] = role["AssumeRolePolicyDocument"]["Statement"]
+    assert confianca["Action"] == "sts:AssumeRoleWithWebIdentity"
+    # sem o ambiente no sub, qualquer branch ou pull request assumiria a role
+    assert confianca["Condition"] == {
+        "StringEquals": {
+            "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+            "token.actions.githubusercontent.com:sub": "repo:Gabriel-Ferrari/copiloto-atendimento:environment:producao",
+        }
+    }
+    assert role["MaxSessionDuration"] == 3600 and "ManagedPolicyArns" not in role
+
+
+def test_github_so_assume_as_roles_do_bootstrap_do_cdk(github):
+    [role] = ids_do_tipo(github, "AWS::IAM::Role")
+    [declaracao] = declaracoes(github, role)
+    assert declaracao["Action"] == ["sts:AssumeRole", "sts:TagSession"]
+    # sem conta no synth (o CI), o ARN vem num Fn::Join: o nome da role fica num pedaço de texto só
+    roles = re.findall(r"role/cdk-hnb659fds-([a-z-]+)-role-", json.dumps(declaracao["Resource"]))
+    assert len(declaracao["Resource"]) == 4
+    assert roles == ["deploy", "file-publishing", "image-publishing", "lookup"]

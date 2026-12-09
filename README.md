@@ -507,7 +507,8 @@ flowchart LR
     api & worker -. "spans, pelo coletor ADOT" .-> xray["X-Ray"]
 ```
 
-Tudo fica em `infra/` (CDK em TypeScript), numa stack só, `Copiloto`:
+Tudo fica em `infra/` (CDK em TypeScript), na stack `Copiloto`. Uma segunda stack, `CopilotoGithub`, só guarda
+a role que o GitHub Actions assume para publicar (ver [Publicar pelo GitHub Actions](#publicar-pelo-github-actions)).
 
 - **Entrada:** o CloudFront entrega o front (bucket privado, com Origin Access Control) e a API em `/api/*`. É um
   endereço só, em HTTPS, sem CORS. O ALB é interno, e o CloudFront chega nele por um VPC origin. A rota da API não
@@ -534,7 +535,8 @@ Tudo fica em `infra/` (CDK em TypeScript), numa stack só, `Copiloto`:
 - **IAM de menor privilégio:** a role da API só publica no tópico. A do worker só consome as filas dos
   especialistas, sem as DLQs. As duas só chamam o Nova 2 Lite, pelo perfil global do Bedrock, e na tabela de ações
   só leem, gravam uma nova e listam. Só a API publica no barramento. A Lambda da trilha só grava item novo na tabela
-  dela; a do juiz só publica no barramento, lê o segredo das chaves e chama o Nova Pro de reserva.
+  dela; a do juiz só publica no barramento, lê o segredo das chaves e chama o Nova Pro de reserva. A role do GitHub
+  Actions só assume as roles do bootstrap do CDK, e só um job do ambiente `producao` deste repositório a assume.
 - **Observabilidade:** o painel `Copiloto` no CloudWatch mostra pedidos, erros e tempo de resposta (p90) da API,
   as tarefas saudáveis e com problema, o Bedrock (chamadas, limites, tokens, latência), as tarefas, o banco, o SNS
   (publicados, entregues e falhas), as filas, as DLQs, o Redis (CPU do Valkey, memória e conexões) e os avisos dos
@@ -546,7 +548,7 @@ Tudo fica em `infra/` (CDK em TypeScript), numa stack só, `Copiloto`:
 
 ## Qualidade
 
-- **Testes:** `uv run pytest -q` roda 142 testes com um modelo falso, sem chave e sem custo. O do `BancoPostgres` só
+- **Testes:** `uv run pytest -q` roda 144 testes com um modelo falso, sem chave e sem custo. O do `BancoPostgres` só
   roda com `DATABASE_URL`. Os testes cobrem:
   - o grafo: ondas em paralelo e com dependência, aprovação que segura a onda seguinte, redação que falha ou
     inventa um valor, ação recusada, ação corrigida, ação repetida e a fila de modelos;
@@ -561,13 +563,20 @@ Tudo fica em `infra/` (CDK em TypeScript), numa stack só, `Copiloto`:
   - a trilha de auditoria: os eventos de uma ação proposta, corrigida, executada e revisada, a recusa, a resposta
     fixa que não vai ao juiz, a entrega pelo EventBridge (moto) e as duas Lambdas, com um juiz falso;
   - o rastreio: o span do especialista no worker é filho do span da API, do outro lado da fila;
-  - a infraestrutura, no template do `cdk synth` (23 testes): banco, ALB e Redis fora da internet, chaves só no
+  - a infraestrutura, no template do `cdk synth` (25 testes): banco, ALB e Redis fora da internet, chaves só no
     Secrets Manager, IAM do Bedrock, das filas, das tabelas e das Lambdas, CloudFront sem cache na API, escala e
-    desligamento do worker, alarme da DLQ, o barramento e as regras da auditoria e o coletor do rastreio. Sem o
-    template, esses testes são pulados.
+    desligamento do worker, alarme da DLQ, o barramento e as regras da auditoria, o coletor do rastreio e a role do
+    GitHub Actions. Sem o template, esses testes são pulados.
+- **Testes do front:** `cd web && npx ng test --watch=false` roda 13 testes no Vitest, com o `fetch` falso:
+  - o `postSse`: evento partido entre dois pedaços da rede, `\r\n`, várias linhas de `data` e o erro da API com
+    a mensagem para o atendente (429, 422 e HTTP sem JSON);
+  - o `AtendimentoService`: o rascunho ao vivo na ordem da triagem, o texto antes de uma ferramenta que sai, a
+    parte pronta que não muda mais, o texto do `juntar` acima das partes, o erro no meio do fluxo e o 401 que
+    devolve o atendente a visitante.
 - **Lint:** `ruff check` e `ruff format --check` no Python, e `tsc` na infra.
-- **CI:** o GitHub Actions (`.github/workflows/ci.yml`) roda, a cada push, três jobs: lint e testes do Python, build
-  do front, e synth da infra seguido de `tests/test_infra.py`. O `make check` roda o mesmo na máquina.
+- **CI:** o GitHub Actions (`.github/workflows/ci.yml`) roda, a cada push, três jobs: lint e testes do Python, testes e
+  build do front, e synth da infra seguido de `tests/test_infra.py`. O `make check` roda o mesmo na máquina. O deploy
+  (`.github/workflows/deploy.yml`) roda esse CI antes de publicar.
 - **Evals:** `uv run python evals/avaliar_triagem.py`, `evals/avaliar_busca.py` e `make juiz` (com `--casos`, a
   calibração do juiz), descritos em [Avaliação](#avaliação).
 
@@ -670,8 +679,26 @@ Os traces ficam no console do CloudWatch, em X-Ray traces, filtrados pelo servi�
 4. `make destroy` apaga a stack. O segredo das chaves fica.
 
 O RDS, as duas tarefas do Fargate, o ALB e o ElastiCache cobram por hora, mesmo sem uso. Destrua a stack quando
-não estiver usando. Para gastar menos, `cd infra && npx cdk deploy -c filas=false` sobe sem SNS, SQS, Redis e
-worker, e os especialistas rodam dentro da API.
+não estiver usando. Para gastar menos, `cd infra && npx cdk deploy Copiloto -c filas=false` sobe sem SNS, SQS,
+Redis e worker, e os especialistas rodam dentro da API.
+
+### Publicar pelo GitHub Actions
+
+O workflow `Deploy` publica a stack `Copiloto` sem chave da AWS guardada no GitHub. O job pede ao GitHub um token
+OIDC, e a AWS troca o token por uma role de uma hora. Essa role só confia em jobs do ambiente `producao` deste
+repositório e só assume as roles do bootstrap do CDK, as mesmas do deploy local. O deploy é manual, para não
+publicar a cada push, e só roda depois do CI passar.
+
+1. `make deploy-github`, uma vez por conta: sobe a stack `CopilotoGithub`, com o provedor OIDC do GitHub e a role.
+   Ela mostra a `RoleDePublicacao`. O `make destroy` não a apaga.
+2. No GitHub, em Settings > Environments, crie o ambiente `producao` e, em Deployment branches and tags, deixe só a
+   `main`: a role confia no ambiente, não na branch. Para pedir aprovação antes de cada deploy, marque Required
+   reviewers.
+3. Em Settings > Secrets and variables > Actions, na aba Variables, crie `AWS_ROLE_ARN` com a `RoleDePublicacao`.
+   Para o login do Google, crie também `GOOGLE_CLIENT_ID`. Nenhum dos dois é segredo.
+4. Em Actions > Deploy > Run workflow, publique.
+
+Um fork passa o próprio repositório no passo 1: `cd infra && npx cdk deploy CopilotoGithub -c githubRepo=dono/nome`.
 
 ## Limitações conhecidas
 
@@ -722,7 +749,7 @@ O projeto segue em andamento. O que já foi feito está marcado; o resto não te
       indicar consultor; "esquece" e "obrigado" no meio da conversa não recebem outro "Olá".
 - [x] Critérios de tom no juiz: uma voz só, pedido de dado que o banco não pede, jargão, acolhimento e próximo passo,
       com casos rotulados para calibrar o juiz. O markdown já sai no guardrail.
-- [ ] Testes do front (Vitest) para `sse.ts` e `AtendimentoService`.
+- [x] Testes do front (Vitest) para `sse.ts` e `AtendimentoService`.
 
 **Identidade e demo pública**
 - [x] `atendente_id` vindo do token (login com o Google, opcional) e visitante anônimo isolado por navegador.
@@ -748,7 +775,7 @@ O projeto segue em andamento. O que já foi feito está marcado; o resto não te
 - [x] Juiz assíncrono: cada revisão julgada logo depois por uma Lambda, fora do caminho do atendente, com a
       concordância e as falhas por critério no painel.
 - [x] Tracing com o X-Ray, da API ao worker: OpenTelemetry com o coletor do ADOT e o contexto dentro do pedido.
-- [ ] Deploy pelo GitHub Actions com OIDC, sem chave da AWS guardada.
+- [x] Deploy pelo GitHub Actions com OIDC, sem chave da AWS guardada.
 
 ## Estrutura de pastas
 
@@ -772,7 +799,8 @@ src/copiloto/
   rastreio.py       OpenTelemetry: o trace da API ao worker
   studio.py         o grafo para o LangGraph Studio
 web/                front Angular 22 (signals, zoneless, OnPush), SSE por fetch
-infra/              CDK em TypeScript: a stack Copiloto
+infra/              CDK em TypeScript: a stack Copiloto e a role do deploy pelo GitHub (CopilotoGithub)
+.github/workflows/  CI a cada push e o deploy manual com OIDC
 evals/              eval da triagem e LLM-as-judge
 tests/              pytest: grafo, API, filas emuladas e o template da infra
 docs/               grafo.md, filas.md e a imagem da tela
