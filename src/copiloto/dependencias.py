@@ -7,11 +7,14 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from botocore.config import Config
+from google.genai import Client
+from google.genai.types import HttpOptions, HttpRetryOptions
 from langchain.chat_models import init_chat_model
 from langchain_aws import BedrockEmbeddings
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langchain_tavily import TavilySearch
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
@@ -61,10 +64,13 @@ class Recursos:
 
 
 def criar_modelo(nome: str, **extra: Any) -> BaseChatModel:
-    """Um modelo do Bedrock (`bedrock_converse:<id>`), com as credenciais da AWS: a role da tarefa ou o `aws login`.
+    """Um modelo do Bedrock (`bedrock_converse:<id>`), com as credenciais da AWS (a role da tarefa ou o `aws login`), ou
+    do Gemini (`google_genai:<id>`), com a GOOGLE_API_KEY do ambiente.
 
     Sem retentativa no SDK: o modelo que falha (limite, alta demanda) passa a vez ao próximo da fila na hora.
     """
+    if nome.startswith("google_genai:"):
+        return init_chat_model(nome, max_retries=1, timeout=60, **extra)  # 1 é "sem retentativa" no SDK do Google
     return init_chat_model(
         nome, max_tokens=8192, config=Config(retries={"total_max_attempts": 1, "mode": "standard"}), **extra
     )
@@ -78,11 +84,18 @@ def criar_modelos(cfg: Configuracoes) -> list[BaseChatModel]:
 
 
 def criar_embeddings(cfg: Configuracoes) -> Embeddings:
-    """Os embeddings da memória e da base de conhecimento, pelo Bedrock (o Titan v2, por padrão).
+    """Os embeddings da memória e da base de conhecimento: os do Gemini, por padrão, ou os do Titan, pelo Bedrock.
 
-    Sem fila de reserva, ao contrário dos modelos de chat: no limite (60 pedidos por minuto no Titan, nesta conta), o
-    SDK espera e tenta de novo, no modo adaptativo, que também segura o ritmo dos pedidos seguintes.
+    Sem fila de reserva, ao contrário dos modelos de chat: no limite ou num erro passageiro, o SDK espera e tenta de
+    novo. Sem isso, um 429 no meio da reindexação da partida deixaria a base incompleta.
     """
+    if cfg.modelo_embeddings.startswith("gemini"):
+        gemini = GoogleGenerativeAIEmbeddings(
+            model=cfg.modelo_embeddings, output_dimensionality=cfg.dimensoes_embeddings
+        )
+        # a classe não repassa a retentativa ao SDK: o cliente dela é trocado por um que tenta de novo
+        gemini.client = Client(http_options=HttpOptions(retry_options=HttpRetryOptions(attempts=6)))
+        return gemini
     return BedrockEmbeddings(
         model_id=cfg.modelo_embeddings,
         model_kwargs={"dimensions": cfg.dimensoes_embeddings},

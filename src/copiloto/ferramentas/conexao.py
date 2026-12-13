@@ -32,7 +32,9 @@ def com_cliente_da_sessao(ferramenta: BaseTool) -> BaseTool:
     esquema["required"] = [c for c in esquema.get("required", []) if c != "cliente_id"]
 
     async def chamar(runtime: ToolRuntime[Contexto], **args: Any) -> Any:
-        return await ferramenta.ainvoke({**args, "cliente_id": runtime.context.cliente_id})
+        resultado = await ferramenta.ainvoke({**args, "cliente_id": runtime.context.cliente_id})
+        # só o texto: o bloco do MCP traz um id próprio (lc_...), que o Gemini mandava no lugar do ID do Pix
+        return resultado if isinstance(resultado, str) else "\n".join(bloco["text"] for bloco in resultado)
 
     return StructuredTool(
         name=ferramenta.name, description=ferramenta.description, args_schema=esquema, coroutine=chamar

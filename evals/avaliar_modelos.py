@@ -11,6 +11,7 @@ import asyncio
 import time
 from typing import Any
 
+from dotenv import load_dotenv
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
@@ -106,9 +107,10 @@ async def main() -> None:
     # o mais certeiro na calibração (evals/avaliar_respostas.py --casos); melhor que não esteja entre os candidatos
     args.add_argument("--juiz", default="bedrock_converse:global.amazon.ergo-1.0")
     opcoes = args.parse_args()
+    load_dotenv()  # a GOOGLE_API_KEY: o SDK do Gemini lê do ambiente
     cfg = Configuracoes(database_url=None)
     juiz = criar_modelo(opcoes.juiz).with_structured_output(Julgamento).with_retry(stop_after_attempt=3)
-    stores = [await base(cfg) for _ in opcoes.modelos]  # um de cada vez: o Titan aceita 60 pedidos por minuto
+    stores = [await base(cfg) for _ in opcoes.modelos]  # um de cada vez: os embeddings têm limite por minuto
     for resultado in await asyncio.gather(*(avaliar(m, s, juiz) for m, s in zip(opcoes.modelos, stores, strict=True))):
         print(resultado, end="\n\n")
 

@@ -8,24 +8,27 @@ class Configuracoes(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     tavily_api_key: SecretStr | None = None
-    # A fila de modelos do Bedrock, do melhor para o pior, medida pelos evals (a tabela em infra/lib/modelos.ts, que é
-    # a mesma da AWS; um teste confere). Credenciais da AWS: a role da tarefa, ou o `aws login` na máquina.
+    # A fila de modelos (a tabela em infra/lib/modelos.ts, que é a mesma da AWS; um teste confere). Os do Bedrock usam
+    # as credenciais da AWS (a role da tarefa, ou o `aws login` na máquina); os do Gemini, a GOOGLE_API_KEY do ambiente.
     modelo: str = "bedrock_converse:mistral.mistral-large-3-675b-instruct"
     # tentados em ordem quando o anterior falha (limite por minuto, alta demanda, saída fora do formato)
     modelos_reserva: str = ",".join(
-        f"bedrock_converse:{m}"
-        for m in (
-            "us.amazon.nova-pro-v1:0",
-            "zai.glm-5",
-            "zai.glm-4.7",
-            "deepseek.v3.2",
-            "global.amazon.nova-2-lite-v1:0",
+        (
+            "google_genai:gemini-3.5-flash-lite",
+            "google_genai:gemini-3.1-flash-lite",
+            "google_genai:gemini-4-hydrogen",
+            "bedrock_converse:us.amazon.nova-pro-v1:0",
+            "bedrock_converse:zai.glm-5",
+            "bedrock_converse:zai.glm-4.7",
+            "bedrock_converse:deepseek.v3.2",
+            "bedrock_converse:global.amazon.nova-2-lite-v1:0",
         )
     )
-    # o Titan v2 pelo Bedrock, que empatou com o gemini-embedding-001 no eval da busca (evals/avaliar_busca.py). Trocar
-    # o modelo ou as dimensões reindexa o store na partida (memoria/persistencia.py).
-    modelo_embeddings: str = "amazon.titan-embed-text-v2:0"
-    dimensoes_embeddings: int = 1024
+    # Os embeddings não têm reserva: vetores de modelos diferentes não se comparam. O Titan v2 do Bedrock
+    # (amazon.titan-embed-text-v2:0, 1024) empatou no eval da busca (evals/avaliar_busca.py). Trocar as dimensões
+    # reindexa o store na partida (memoria/persistencia.py).
+    modelo_embeddings: str = "gemini-embedding-001"
+    dimensoes_embeddings: int = 768
     database_url: str | None = None
     # o login pelo Cognito, com o Google federado (infra/lib/login.ts); sem os três, a API roda sem login
     cognito_pool_id: str | None = None

@@ -53,11 +53,11 @@ test: web/node_modules
 
 # Cria o segredo com as chaves do .env, ou atualiza se já existir; o comando não mostra as chaves.
 # Depois de atualizar, a tarefa no ar só lê o valor novo quando reinicia (um deploy novo, por exemplo).
-segredo: sessao-aws ## guarda TAVILY_API_KEY e GOOGLE_CLIENT_SECRET do .env no Secrets Manager
+segredo: sessao-aws ## guarda GOOGLE_API_KEY, TAVILY_API_KEY e GOOGLE_CLIENT_SECRET do .env no Secrets Manager
 	@if aws secretsmanager describe-secret --secret-id copiloto/chaves >/dev/null 2>&1; \
 		then acao="put-secret-value --secret-id"; else acao="create-secret --name"; fi; \
 	uv run python -c "import json; from dotenv import dotenv_values as v; e = v('.env'); \
-		print(json.dumps({k: e.get(k) or '' for k in ('TAVILY_API_KEY', 'GOOGLE_CLIENT_SECRET')}))" \
+		print(json.dumps({k: e.get(k) or '' for k in ('GOOGLE_API_KEY', 'TAVILY_API_KEY', 'GOOGLE_CLIENT_SECRET')}))" \
 	| aws secretsmanager $$acao copiloto/chaves --secret-string file:///dev/stdin --query Name --output text
 
 deploy: sessao-aws synth ## publica na AWS só com visitantes (uns 20 min na primeira vez)

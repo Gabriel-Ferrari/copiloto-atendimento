@@ -9,7 +9,7 @@ cópia dos clientes, e há um teto diário de mensagens.
 ![Tela do atendimento: a conversa com o rascunho do copiloto à esquerda; à direita, os passos que levaram à resposta e o que o copiloto lembra do cliente](docs/tela-atendimento.jpg)
 
 Python 3.12 · uv · LangGraph 1.2 · LangChain 1.5 · FastAPI com SSE · Angular 22 · Postgres com pgvector ·
-Mistral Large 3 no Bedrock, com uma fila de 5 reservas e os embeddings do Titan v2 · SNS, SQS e Redis ·
+Mistral Large 3 no Bedrock, com o Gemini na frente da fila de reservas e nos embeddings · SNS, SQS e Redis ·
 AWS CDK
 
 ## Sumário
@@ -54,7 +54,7 @@ flowchart LR
     atendente([Atendente]) --> front["Front Angular 22<br/>conversa, passos ao vivo e decisões"]
     front -- "REST e SSE" --> api["API FastAPI<br/>mascara CPF e cartão, confere o teto diário"]
     api --> grafo{{"Grafo LangGraph<br/>triagem, especialistas, juntar e revisão"}}
-    grafo --> modelos["Modelos no Bedrock<br/>Mistral Large 3<br/>e 5 reservas em fila"]
+    grafo --> modelos["Modelos em fila<br/>Mistral Large 3 no Bedrock<br/>reservas do Gemini e do Bedrock"]
     grafo --> ferramentas["Ferramentas<br/>banco fictício, normas e memória do cliente"]
     grafo <--> pg[("Postgres com pgvector<br/>checkpointer e store")]
     grafo -. "modo com filas" .-> filas["SNS, SQS, worker e Redis"]
@@ -344,8 +344,8 @@ cada revisão é julgada logo depois, sem atrasar o atendente, e uma queda de qu
 
 **Trade-off.** A publicação não é transacional: se o EventBridge falhar, o atendimento segue e o evento fica só no
 log. Num banco de verdade, uma outbox no Postgres, gravada junto com o checkpoint, garantiria a entrega. O juiz é
-uma fila de 5 modelos do Bedrock, do mais certeiro na calibração para o menos: Amazon Ergo 1.0 (30 casos sem erro
-de 36, em 3 rodadas, com o veredito sempre certo), GLM 5, MiniMax M2.5, Qwen3 235B e GLM 4.7. Quando um falha (limite, alta demanda,
+uma fila: o Amazon Ergo 1.0, do Bedrock (30 casos sem erro de 36, em 3 rodadas, com o veredito sempre certo); o Gemini
+4 Hydrogen de primeira reserva (12 de 12, numa rodada); e depois GLM 5, MiniMax M2.5, Qwen3 235B e GLM 4.7. Quando um falha (limite, alta demanda,
 julgamento fora do formato), julga o próximo, e o julgamento registra qual julgou.
 
 ### Rastreio da API ao worker
@@ -369,11 +369,14 @@ worker, só o que veio da API: a leitura das filas, a cada 20 s, não vira trace
 
 ### Custo e teto
 
-- **Fila de modelos:** tudo no Bedrock, do melhor para o pior: Mistral Large 3, Nova Pro, GLM 5, GLM 4.7, DeepSeek
-  v3.2 e Nova 2 Lite. Quando um falha (limite por minuto, alta demanda, saída estruturada vazia), o próximo assume.
+- **Fila de modelos:** o Mistral Large 3, do Bedrock, responde. As primeiras reservas são do Gemini (3.5 Flash-Lite,
+  3.1 Flash-Lite e 4 Hydrogen) e as seguintes, do Bedrock, do melhor para o pior: Nova Pro, GLM 5, GLM 4.7, DeepSeek
+  v3.2 e Nova 2 Lite. A primeira reserva é de outro provedor de propósito: em 10/12/2026, a AWS bloqueou o Bedrock
+  na conta inteira (`Error 002: Access to Bedrock models is not allowed for this account`), os 6 modelos da fila
+  caíram juntos e a demo parou. Quando um falha (limite por minuto, alta demanda, saída estruturada vazia), o próximo assume.
   Eles rodam sem retentativa no SDK, para o modelo que falhou passar a vez na hora. A retentativa fica por fora da
-  fila inteira (`ModelRetryMiddleware` e `RetryPolicy` nos nós). Os embeddings também vêm do Bedrock (Titan v2),
-  então a app não guarda chave de modelo nenhuma: usa a role da tarefa ou o `aws login`. A lista fica em
+  fila inteira (`ModelRetryMiddleware` e `RetryPolicy` nos nós). O Bedrock usa a role da tarefa ou o
+  `aws login`; o Gemini, a `GOOGLE_API_KEY`. A lista fica em
   `infra/lib/modelos.ts`, que dá o ambiente e a IAM da AWS; os padrões de `config.py` são os mesmos, e um teste
   confere.
 - **Por que essa ordem:** é medida, não escolhida no olho. No fluxo completo (`evals/avaliar_modelos.py`, 8
@@ -431,14 +434,15 @@ AWS (marcado no código).
   erro por critério, nos modelos do Bedrock, somados em 3 rodadas (36 julgamentos): Amazon Ergo 1.0 30 (o padrão,
   veredito sempre certo), GLM 5 29, MiniMax M2.5 24, Qwen3 235B 22 e GLM 4.7 21: a fila do juiz, nessa ordem. O
   Nova Pro fez 5 ou 6 de 12 por rodada e o Mistral Large 3, 5. O Kimi K3.1 saiu do formato em 3 casos. Os erros mais comuns são falhas
-  que não existem, de fundamentação e de jargão. Antes, com o Gemini, o 4 Hydrogen acertou os 12.
+  que não existem, de fundamentação e de jargão. O Gemini 4 Hydrogen, a
+  primeira reserva, acertou os 12.
 - **Juiz em produção:** na AWS, o mesmo juiz julga cada revisão numa Lambda, logo depois da decisão do atendente
   (veja "Trilha de auditoria e juiz assíncrono").
 
 - **Busca da base:** `evals/avaliar_busca.py` compara modelos de embeddings em 28 perguntas no jeito do cliente
   (`evals/busca.jsonl`), cada uma com o trecho da base que deveria aparecer. A ferramenta devolve 3 trechos, então o
   que conta é o certo estar entre eles. Último resultado: Titan v2 28/28 entre os 3 e 26/28 em primeiro com 1024 ou
-  512 dimensões, e 27/28 e 24/28 com 256. O gemini-embedding-001 (768), usado antes, fez 28/28 e 27/28.
+  512 dimensões, e 27/28 e 24/28 com 256. O gemini-embedding-001 (768), o padrão, fez 28/28 e 27/28.
 
 **Trade-off.** Os evals chamam o modelo de verdade, então ficam fora do CI. A concordância do juiz com o atendente é
 um sinal aproximado: as revisões guardadas vêm de testes, em que quem testa aprova rascunhos com defeito. Na última
@@ -477,7 +481,8 @@ cliente viria de um token autenticado, nunca de um argumento. Os testes montam a
   AWS, o nome entra também em `ASSUNTOS`, em `infra/lib/filas.ts`, e um teste confere as duas listas.
 - **Identidade de fora, sem senha guardada aqui.** O Google autentica, o Cognito emite o token e a API só confere.
   Outro provedor (Microsoft, SAML da empresa) é mais um no pool, sem mudar a API.
-- **Embeddings de 1024 dimensões (Titan v2).** O índice HNSW do pgvector aceita até 2000. Trocar o modelo ou as
+- **Embeddings de 768 dimensões (gemini-embedding-001).** Eles não têm reserva: vetores de modelos diferentes não se
+  comparam. O índice HNSW do pgvector aceita até 2000. Trocar o modelo ou as
   dimensões reindexa na partida: com outra dimensão na coluna, a API refaz a tabela de vetores e grava de novo o que
   estava indexado (a base e a memória dos clientes), sob uma trava do Postgres para a API e o worker não fazerem isso
   juntos.
@@ -508,14 +513,15 @@ flowchart LR
     redis -- SUBSCRIBE --> api
     api & worker --> rds
     api & worker -- "escrita condicional" --> dynamo[("DynamoDB<br/>registro de ações")]
-    api & worker --> bedrock["Bedrock<br/>a fila do atendimento<br/>e o Titan v2"]
-    sm["Secrets Manager"] -. "chave da busca e senha do banco" .-> api & worker
+    api & worker --> bedrock["Bedrock<br/>o principal e reservas"]
+    api & worker -. "reservas e embeddings" .-> gemini[Gemini]
+    sm["Secrets Manager"] -. "chaves e senha do banco" .-> api & worker
     api & worker -. "logs e métricas" .-> cw["CloudWatch<br/>painel e alarme"]
     api -- PutEvents --> eb[["EventBridge<br/>barramento da auditoria"]]
     eb --> trilha["Lambda: trilha"] --> ddbt[("DynamoDB<br/>trilha")]
     eb -- "revisão" --> juiz["Lambda: juiz"]
     juiz -. "julgamento" .-> eb
-    juiz -. "a fila do juiz" .-> bedrock
+    juiz -. "a fila do juiz" .-> bedrock & gemini
     api & worker -. "spans, pelo coletor ADOT" .-> xray["X-Ray"]
 ```
 
@@ -526,7 +532,7 @@ a role que o GitHub Actions assume para publicar (ver [Publicar pelo GitHub Acti
   endereço só, em HTTPS, sem CORS. O ALB é interno, e o CloudFront chega nele por um VPC origin. A rota da API não
   tem cache (cada resposta é de um atendente) nem compressão (que seguraria os eventos do SSE).
 - **Rede:** VPC sem NAT Gateway, o item mais caro de uma VPC. As tarefas do Fargate ficam nas subnets públicas, com
-  IP público, para chegar ao Bedrock, à busca na web, ao SQS e ao ECR. O ALB, o RDS e o Redis ficam nas isoladas.
+  IP público, para chegar ao Bedrock, ao Gemini, à busca na web, ao SQS e ao ECR. O ALB, o RDS e o Redis ficam nas isoladas.
 - **Computação:** a API e o worker usam a mesma imagem, com comandos diferentes. O worker não tem load balancer e
   escala de 1 a 3 tarefas pela soma das mensagens visíveis nas filas. As Lambdas da trilha e do juiz também rodam
   nessa imagem, com o `awslambdaric` de entrada.
@@ -541,13 +547,13 @@ a role que o GitHub Actions assume para publicar (ver [Publicar pelo GitHub Acti
   - um nó do ElastiCache (`cache.t4g.micro`) com Valkey 8, só com TLS e com criptografia em repouso. O nó custa uns
     US$ 9 por mês. O Serverless (uns US$ 6) foi a primeira escolha, mas a criação falhou nesta conta sem motivo
     registrado.
-- **Segredos:** a senha do banco é gerada pelo RDS no Secrets Manager. A chave da busca na web fica num segredo
-  criado fora da stack: o valor nunca passa pelo CloudFormation, e o destroy não o apaga. Os modelos não têm chave:
-  o Bedrock usa a role de cada tarefa e da Lambda do juiz.
+- **Segredos:** a senha do banco é gerada pelo RDS no Secrets Manager. As chaves do Gemini e da busca na web
+  ficam num segredo criado fora da stack: o valor nunca passa pelo CloudFormation, e o destroy não o apaga. A Lambda
+  do juiz lê a chave do Gemini na partida, pelo SDK. O Bedrock não tem chave: usa a role de cada tarefa e da Lambda.
 - **IAM de menor privilégio:** a role da API só publica no tópico. A do worker só consome as filas dos
-  especialistas, sem as DLQs. As duas só chamam os modelos da fila do atendimento e o Titan v2 (nos de perfil de
+  especialistas, sem as DLQs. As duas só chamam os modelos do Bedrock na fila do atendimento (nos de perfil de
   inferência, o perfil e o modelo base), e na tabela de ações só leem, gravam uma nova e listam. Só a API publica no barramento. A Lambda da trilha só grava item novo na tabela
-  dela; a do juiz só publica no barramento e chama os modelos da fila dele. A role do GitHub
+  dela; a do juiz só publica no barramento, lê o segredo das chaves e chama os modelos da fila dele. A role do GitHub
   Actions só assume as roles do bootstrap do CDK, e só um job do ambiente `producao` deste repositório a assume.
 - **Observabilidade:** o painel `Copiloto` no CloudWatch mostra pedidos, erros e tempo de resposta (p90) da API,
   as tarefas saudáveis e com problema, o Bedrock (chamadas, limites, tokens, latência), as tarefas, o banco, o SNS
@@ -560,7 +566,7 @@ a role que o GitHub Actions assume para publicar (ver [Publicar pelo GitHub Acti
 
 ## Qualidade
 
-- **Testes:** `uv run pytest -q` roda 162 testes com um modelo falso, sem chave e sem custo. O do `BancoPostgres` e
+- **Testes:** `uv run pytest -q` roda 166 testes com um modelo falso, sem chave e sem custo. O do `BancoPostgres` e
   os da reindexação na troca de embeddings só rodam com `DATABASE_URL`. Os testes cobrem:
   - o grafo: ondas em paralelo e com dependência, aprovação que segura a onda seguinte, redação que falha ou
     inventa um valor, ação recusada, ação corrigida, ação repetida e a fila de modelos;
@@ -604,13 +610,15 @@ a role que o GitHub Actions assume para publicar (ver [Publicar pelo GitHub Acti
 ### Pré-requisitos
 
 - [uv](https://docs.astral.sh/uv/), Node 22+ e Docker;
-- AWS CLI v2 com `aws login`, numa conta com o Bedrock: os modelos e os embeddings vêm de lá.
+- uma [chave do Gemini](https://aistudio.google.com/apikey), obrigatória: os embeddings e as primeiras reservas vêm
+  dela;
+- AWS CLI v2 com `aws login`, para o Bedrock. Sem ele, o modelo principal falha e as reservas do Gemini respondem;
 - opcional: uma chave do [Tavily](https://app.tavily.com), para os especialistas buscarem na web.
 
 ### Modo normal
 
 ```bash
-cp .env.example .env    # descomente DATABASE_URL
+cp .env.example .env    # preencha GOOGLE_API_KEY e descomente DATABASE_URL
 make                    # Postgres (5433), API (8000) e front (4200) num terminal só; Ctrl+C para
 ```
 
@@ -685,8 +693,8 @@ O login passa pelo Cognito, então o pool precisa existir na AWS, mesmo para o f
 Pré-requisitos: AWS CLI v2 com `aws login`, Docker (o CDK constrói a imagem na máquina) e o bootstrap do CDK, uma
 vez por conta e Região (`cd infra && npx cdk bootstrap`).
 
-1. `make segredo` cria ou atualiza o segredo `copiloto/chaves` com a chave do Tavily e o segredo do OAuth Client
-   do Google, do `.env`, sem mostrá-los.
+1. `make segredo` cria ou atualiza o segredo `copiloto/chaves` com as chaves do Gemini e do Tavily e o segredo do
+   OAuth Client do Google, do `.env`, sem mostrá-los.
 2. `make deploy` publica só com visitantes. `make deploy-google` publica com o login pelo Cognito, com o
    `GOOGLE_CLIENT_ID` do `.env`. A primeira vez leva uns 20 minutos, por causa do RDS e do CloudFront.
 3. O deploy mostra o `Endereco`, o `PainelUrl`, o `Barramento` e a `Trilha`. Com o login, também o
@@ -743,9 +751,10 @@ cd infra && npx cdk deploy CopilotoGithub \
   local); na AWS, ele usa a escrita condicional do DynamoDB.
 - **Trilha:** a publicação no EventBridge não é transacional; se falhar, o evento fica só no log da API. Uma
   revisão com mais de 200 KB de consultas vai para a trilha sem elas e não é julgada.
-- **Juiz:** o Qwen3 235B erra um critério em 4 ou 5 dos 12 casos rotulados, quase sempre apontando uma falha que
-  não existe. Quando ele falha, o GLM 4.7 julga; as métricas do painel misturam os dois (o modelo de cada julgamento
-  fica na trilha).
+- **Juiz:** quando o Ergo falha, julga a reserva; as métricas do painel misturam os modelos (o de cada julgamento fica
+  na trilha).
+- **Gemini:** a chave tem limites por minuto e por dia. Sem o Bedrock, a demo depende deles, e os embeddings dependem
+  do Gemini sempre. As mensagens que ele responde saem da AWS (CPF e cartão vão mascarados).
 - **Guardrails:** são regex. Avisam, não bloqueiam, e os números por extenso só vão até 99.
 - **Apagar um fato** tira o fato da memória, mas o texto pode seguir no histórico da conversa em que foi dito.
 - **Infra de demonstração:** RDS e Redis numa zona só, sem réplica, sem domínio próprio, e uma conexão ao Postgres
@@ -791,8 +800,8 @@ O projeto segue em andamento. O que já foi feito está marcado; o resto não te
 **AWS e filas**
 - [x] Tudo no Bedrock primeiro: o Mistral Large 3 de reserva do Nova, escolhido pelo eval da triagem, e o Claude
       fora da fila.
-- [x] Gemini fora: os embeddings no Titan v2, com a base e a memória reindexadas na partida, e o juiz no Qwen3
-      235B, escolhido pelos casos rotulados. Os modelos não têm mais chave: tudo pela role da AWS.
+- [x] Reserva em outro provedor: o Gemini logo depois do principal, no atendimento e no juiz, e nos embeddings, para
+      um bloqueio do Bedrock na conta não derrubar a demo.
 - [x] Deploy em CDK: Bedrock, ECS Fargate (API e worker), RDS com pgvector, SNS e SQS com DLQ, ElastiCache e
       CloudFront.
 - [x] Especialista remoto por fila e resposta por Redis pub/sub com correlation id.

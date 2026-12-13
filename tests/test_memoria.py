@@ -1,8 +1,12 @@
 """Memória do cliente: consolidar fato novo com os guardados mais próximos."""
 
 import pytest
+from langchain_core.messages import HumanMessage
+from langgraph.store.memory import InMemoryStore
 
-from copiloto.memoria.cliente import Consolidacao, lembrar
+from copiloto.memoria.cliente import Consolidacao, lembrancas, lembrar
+
+from .conftest import DIMENSOES, EmbeddingsFalsos
 
 NS = ("clientes", "c-001", "memorias")
 
@@ -42,3 +46,18 @@ async def test_sem_consolidacao_o_fato_fica_a_parte(store):
 
     assert await lembrar(store, "c-001", "Mudou para Curitiba.", falha) == "Anotado na memória do cliente."
     assert len(await store.asearch(NS)) == 2
+
+
+async def test_busca_manda_str_comum_para_os_embeddings():
+    tipos = []
+
+    class Anota(EmbeddingsFalsos):
+        def embed_query(self, text):
+            tipos.append(type(text))
+            return super().embed_query(text)
+
+    store = InMemoryStore(index={"embed": Anota(), "dims": DIMENSOES})
+    await store.aput(NS, "k1", {"fato": "Mora em São Paulo."}, index=["fato"])
+    # o `.text` é uma subclasse de str que também é função: com ela, os embeddings do Gemini respondem 500
+    assert await lembrancas(store, "c-001", HumanMessage("Onde eu moro?").text) == ["Mora em São Paulo."]
+    assert tipos[-1] is str

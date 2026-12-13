@@ -110,8 +110,7 @@ def test_chaves_vem_do_secrets_manager_e_nao_do_template(recursos):
     definicao = conteiner(recursos)
     ambiente = {e["Name"]: e["Value"] for e in definicao["Environment"]}
     segredos = {s["Name"] for s in definicao["Secrets"]}
-    assert {"TAVILY_API_KEY", "PGPASSWORD"} <= segredos
-    assert "GOOGLE_API_KEY" not in segredos  # sem Gemini: tudo pelo Bedrock, com a role da tarefa
+    assert {"GOOGLE_API_KEY", "TAVILY_API_KEY", "PGPASSWORD"} <= segredos
     assert not segredos & set(ambiente)
     # o link é público: sem teto, visitantes gastariam os créditos sem limite
     assert int(ambiente["TETO_DIARIO_VISITANTES"]) > 0 and int(ambiente["TETO_DIARIO_POR_ATENDENTE"]) > 0
@@ -129,12 +128,17 @@ def _modelo_base(nome: str) -> str:
     return modelo.split(".", 1)[1] if modelo.startswith(("us.", "global.")) else modelo
 
 
-def test_bedrock_so_para_a_fila_do_atendimento_e_os_embeddings(recursos):
+def _do_bedrock(fila: list[str]) -> list[str]:
+    """Os modelos da fila que passam pela IAM; os do Gemini usam a chave do segredo."""
+    return [_modelo_base(m) for m in fila if not m.startswith("google_genai:")]
+
+
+def test_bedrock_so_para_a_fila_do_atendimento(recursos):
     # a política da API e do worker; o juiz da auditoria tem a dele (test_lambdas_da_trilha_com_menor_privilegio)
     [declaracao] = [d for d in declaracoes_da_role(recursos, "web") if "bedrock:InvokeModel" in acoes(d)]
     assert "*" not in declaracao["Resource"]
     cfg = Configuracoes(_env_file=None)
-    modelos = [_modelo_base(m) for m in (cfg.modelo, *cfg.modelos_reserva.split(","))] + [cfg.modelo_embeddings]
+    modelos = _do_bedrock([cfg.modelo, *cfg.modelos_reserva.split(",")])
     recursos_da_api = [json.dumps(r) for r in declaracao["Resource"]]
     assert all(any(m in r for m in modelos) for r in recursos_da_api)  # nenhum modelo além da fila
     assert all(any(f"foundation-model/{m}" in r for r in recursos_da_api) for m in modelos)
@@ -234,7 +238,7 @@ def test_worker_sem_load_balancer_com_a_imagem_da_api(recursos):
     assert "PortMappings" not in definicao or not definicao["PortMappings"]
     # vazio é a AWS de verdade; sem ele, a app procuraria o emulador
     assert ambiente(recursos, "worker")["FILA_ENDPOINT"] == ""
-    assert {"TAVILY_API_KEY", "PGPASSWORD"} <= {s["Name"] for s in definicao["Secrets"]}
+    assert {"GOOGLE_API_KEY", "TAVILY_API_KEY", "PGPASSWORD"} <= {s["Name"] for s in definicao["Secrets"]}
     # o banco abre a porta para a API e para o worker
     [banco] = do_tipo(recursos, "AWS::RDS::DBInstance")
     [grupo_do_banco] = banco["VPCSecurityGroups"]
@@ -359,15 +363,22 @@ def test_lambdas_da_trilha_com_menor_privilegio(recursos):
         return {a for d in declaracoes(recursos, role) for a in acoes(d)} - {"sqs:SendMessage"}  # a DLQ
 
     assert permissoes(TRILHA) == {"dynamodb:PutItem"}  # grava item novo; não lê, não altera, não apaga
-    assert permissoes(JUIZ) == {"events:PutEvents", "bedrock:InvokeModel"}  # sem segredo: só a role da Lambda
+    assert permissoes(JUIZ) == {
+        "events:PutEvents",
+        "secretsmanager:GetSecretValue",
+        "secretsmanager:DescribeSecret",
+        "bedrock:InvokeModel",
+    }
     role = funcao(recursos, JUIZ)["Role"]["Fn::GetAtt"][0]
     [bedrock] = [d for d in declaracoes(recursos, role) if "bedrock:InvokeModel" in acoes(d)]
     ambiente = funcao(recursos, JUIZ)["Environment"]["Variables"]
     fila = [ambiente["MODELO_JUIZ"], *ambiente["RESERVAS_JUIZ"].split(",")]
-    assert fila[0] == "bedrock_converse:global.amazon.ergo-1.0" and len(fila) == 5
+    assert fila[:2] == ["bedrock_converse:global.amazon.ergo-1.0", "google_genai:gemini-4-hydrogen"] and len(fila) == 6
+    assert "GOOGLE_API_KEY" not in ambiente  # lida do segredo na partida: nunca no template
     recursos_do_juiz = [json.dumps(r) for r in _lista(bedrock["Resource"])]  # só a fila do juiz
-    assert all(any(_modelo_base(m) in r for m in fila) for r in recursos_do_juiz)
-    assert all(any(f"foundation-model/{_modelo_base(m)}" in r for r in recursos_do_juiz) for m in fila)
+    modelos = _do_bedrock(fila)
+    assert all(any(m in r for m in modelos) for r in recursos_do_juiz)
+    assert all(any(f"foundation-model/{m}" in r for r in recursos_do_juiz) for m in modelos)
 
 
 @pytest.mark.parametrize("nome", ["web", "worker"])

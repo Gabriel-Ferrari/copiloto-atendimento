@@ -7,9 +7,10 @@ import * as targets from 'aws-cdk-lib/aws-events-targets';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
+import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import { Construct } from 'constructs';
-import { Api } from './api';
-import { arnsDosModelos, doBedrock, MODELOS_DO_JUIZ } from './modelos';
+import { Api, SEGREDO_CHAVES } from './api';
+import { arnsDosModelos, comProvedor, MODELOS_DO_JUIZ } from './modelos';
 
 
 export interface AuditoriaProps {
@@ -50,10 +51,11 @@ export class Auditoria extends Construct {
             memorySize: 1024, // o langchain inteiro carrega na partida
             timeout: cdk.Duration.minutes(2), // o modelo com até 3 tentativas
             environment: {
-                // a fila do juiz, do melhor para o pior (infra/lib/modelos.ts)
-                MODELO_JUIZ: doBedrock(MODELOS_DO_JUIZ[0]),
-                RESERVAS_JUIZ: MODELOS_DO_JUIZ.slice(1).map(doBedrock).join(','),
+                // a fila do juiz (infra/lib/modelos.ts)
+                MODELO_JUIZ: comProvedor(MODELOS_DO_JUIZ[0]),
+                RESERVAS_JUIZ: MODELOS_DO_JUIZ.slice(1).map(comProvedor).join(','),
                 EVENTOS_BARRAMENTO: this.barramento.eventBusName,
+                SEGREDO_CHAVES, // a chave do Gemini é lida na partida, fora do template
             },
         });
 
@@ -70,13 +72,14 @@ export class Auditoria extends Construct {
             targets: [new targets.LambdaFunction(this.juiz)],
         });
 
-        // Menor privilégio: a API publica, a gravação só grava item novo, o juiz publica o julgamento e chama só os
-        // modelos da fila dele.
+        // Menor privilégio: a API publica, a gravação só grava item novo, o juiz publica o julgamento, lê a chave
+        // do Gemini e chama só os modelos da fila dele.
         const papelDaApi = api.servico.taskDefinition.taskRole;
         this.barramento.grantPutEventsTo(papelDaApi);
         api.servico.taskDefinition.defaultContainer!.addEnvironment('EVENTOS_BARRAMENTO', this.barramento.eventBusName);
         this.tabela.grant(this.trilha, 'dynamodb:PutItem');
         this.barramento.grantPutEventsTo(this.juiz);
+        secretsmanager.Secret.fromSecretNameV2(this, 'Chaves', SEGREDO_CHAVES).grantRead(this.juiz);
         const stack = cdk.Stack.of(this);
         this.juiz.addToRolePolicy(
             new iam.PolicyStatement({

@@ -37,6 +37,9 @@ def com_nome(modelo: BaseChatModel, nome: str) -> Runnable:
 def juiz() -> Runnable:
     """O `MODELO_JUIZ` e, se ele falhar (limite, alta demanda, julgamento fora do formato), as `RESERVAS_JUIZ`, em
     ordem e na hora: o `criar_modelo` não repete o pedido no SDK."""
+    if segredo := os.environ.get("SEGREDO_CHAVES"):  # a chave do Gemini vem do Secrets Manager, nunca do template
+        chaves = json.loads(boto3.client("secretsmanager").get_secret_value(SecretId=segredo)["SecretString"])
+        os.environ["GOOGLE_API_KEY"] = chaves["GOOGLE_API_KEY"]
     reservas = os.environ.get("RESERVAS_JUIZ", "").split(",")
     nomes = [os.environ["MODELO_JUIZ"], *filter(None, (n.strip() for n in reservas))]
     principal, *reservas = [com_nome(criar_modelo(nome), nome) for nome in nomes]

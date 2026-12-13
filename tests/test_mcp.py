@@ -1,5 +1,7 @@
 """As ferramentas do banco pelo protocolo MCP: o servidor, a sessão em memória e o cliente que vem da sessão."""
 
+from types import SimpleNamespace
+
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
@@ -57,6 +59,9 @@ async def test_modelo_nao_ve_o_cliente_e_vale_o_da_sessao(banco, store, ana):
                 "texto": "Diurno (6h às 20h): R$ 5.000,00. Noturno (20h às 6h): R$ 1.000,00.",
             }
         ]
+        # só o texto vai para o modelo: o bloco do MCP traz um id (lc_...) que ele confundia com o ID do Pix
+        resultado = await ferramentas["consultar_limites_pix"].coroutine(SimpleNamespace(context=ana))
+        assert isinstance(resultado, str)
 
 
 async def test_acao_sensivel_pelo_mcp_pausa_e_roda_depois_da_aprovacao(banco, store, ana):

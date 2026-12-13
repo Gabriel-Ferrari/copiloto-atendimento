@@ -12,6 +12,7 @@ import json
 from collections import Counter
 from pathlib import Path
 
+from dotenv import load_dotenv
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 from langchain_core.rate_limiters import InMemoryRateLimiter
 from langgraph.store.memory import InMemoryStore
@@ -34,6 +35,7 @@ def conversa(caso: dict) -> list[AnyMessage]:
 
 
 async def main() -> None:
+    load_dotenv()  # a GOOGLE_API_KEY: o SDK do Gemini lê do ambiente
     cfg = Configuracoes()
     # 12 chamadas por minuto: folga no limite do Bedrock para o copiloto aberto ao lado
     ritmo = InMemoryRateLimiter(requests_per_second=0.2, max_bucket_size=1)

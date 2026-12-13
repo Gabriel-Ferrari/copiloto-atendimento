@@ -59,7 +59,8 @@ def _ns(cliente_id: str) -> tuple[str, ...]:
 
 
 async def lembrancas(store: BaseStore, cliente_id: str, pergunta: str, limite: int = 5) -> list[str]:
-    itens = await store.asearch(_ns(cliente_id), query=pergunta, limit=limite)
+    # str(): o `.text` de uma mensagem também é função, e o SDK do Gemini monta o pedido errado com ele (erro 500)
+    itens = await store.asearch(_ns(cliente_id), query=str(pergunta), limit=limite)
     return [i.value["fato"] for i in itens]
 
 

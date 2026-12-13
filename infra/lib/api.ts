@@ -13,7 +13,7 @@ import { Acoes } from './acoes';
 import { Banco } from './banco';
 import { Filas, PREFIXO } from './filas';
 import { Redis } from './redis';
-import { arnsDosModelos, doBedrock, MODELO_EMBEDDINGS, MODELOS_DO_ATENDIMENTO } from './modelos';
+import { arnsDosModelos, comProvedor, MODELOS_DO_ATENDIMENTO } from './modelos';
 import { AMBIENTE_DO_RASTREIO, ligarRastreio } from './rastreio';
 
 
@@ -68,9 +68,9 @@ export class Api extends Construct {
         // O CDK constrói a imagem com o Docker local (Dockerfile na raiz) e publica no ECR do bootstrap.
         this.imagem = ecs.ContainerImage.fromAsset(path.join(__dirname, '../..'), { platform: Platform.LINUX_AMD64 });
         this.ambienteComum = {
-            // a fila do atendimento, do melhor para o pior (infra/lib/modelos.ts)
-            MODELO: doBedrock(MODELOS_DO_ATENDIMENTO[0]),
-            MODELOS_RESERVA: MODELOS_DO_ATENDIMENTO.slice(1).map(doBedrock).join(','),
+            // a fila do atendimento (infra/lib/modelos.ts)
+            MODELO: comProvedor(MODELOS_DO_ATENDIMENTO[0]),
+            MODELOS_RESERVA: MODELOS_DO_ATENDIMENTO.slice(1).map(comProvedor).join(','),
             AWS_DEFAULT_REGION: stack.region,
             // libpq: uma URL vazia, e o resto (host, usuário, senha) nas variáveis PG* abaixo
             DATABASE_URL: 'postgresql://',
@@ -84,6 +84,7 @@ export class Api extends Construct {
         };
         // Lidos do Secrets Manager quando a tarefa sobe: não aparecem no template nem no console do ECS.
         this.segredosComuns = {
+            GOOGLE_API_KEY: ecs.Secret.fromSecretsManager(chaves, 'GOOGLE_API_KEY'),
             TAVILY_API_KEY: ecs.Secret.fromSecretsManager(chaves, 'TAVILY_API_KEY'),
             PGHOST: ecs.Secret.fromSecretsManager(credenciaisDoBanco, 'host'),
             PGPORT: ecs.Secret.fromSecretsManager(credenciaisDoBanco, 'port'),
@@ -121,7 +122,7 @@ export class Api extends Construct {
                 },
                 secrets: this.segredosComuns,
             },
-            // Sem NAT, a tarefa precisa de IP público para chegar ao ECR, ao Bedrock e à busca na web.
+            // Sem NAT, a tarefa precisa de IP público para chegar ao ECR, ao Bedrock, ao Gemini e à busca na web.
             assignPublicIp: true,
             taskSubnets: { subnetType: ec2.SubnetType.PUBLIC },
             circuitBreaker: { rollback: true }, // deploy que não fica saudável volta sozinho
@@ -141,12 +142,12 @@ export class Api extends Construct {
             remoto.filas.topico.grantPublish(this.servico.taskDefinition.taskRole);
         }
 
-        // Só os modelos da fila do atendimento e o Titan dos embeddings.
+        // Só os modelos do Bedrock na fila do atendimento; os do Gemini usam a chave.
         this.bedrock = new iam.Policy(this, 'Bedrock', {
             statements: [
                 new iam.PolicyStatement({
                     actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
-                    resources: arnsDosModelos(stack, [...MODELOS_DO_ATENDIMENTO, MODELO_EMBEDDINGS]),
+                    resources: arnsDosModelos(stack, MODELOS_DO_ATENDIMENTO),
                 }),
             ],
         });

@@ -25,6 +25,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
+from dotenv import load_dotenv
 from langchain_core.rate_limiters import InMemoryRateLimiter
 
 from copiloto.agentes.triagem import BOAS_VINDAS, FORA_DO_ESCOPO, SEGURANCA
@@ -88,6 +89,7 @@ async def main() -> None:
     args.add_argument("--casos", action="store_true", help="julga os casos rotulados, em vez das revisões")
     opcoes = args.parse_args()
 
+    load_dotenv()  # a GOOGLE_API_KEY: o SDK do Gemini lê do ambiente
     cfg = Configuracoes()
     ritmo = InMemoryRateLimiter(requests_per_second=opcoes.rpm / 60, check_every_n_seconds=0.5, max_bucket_size=1)
     modelo = criar_modelo(opcoes.modelo, rate_limiter=ritmo)
