@@ -485,7 +485,7 @@ cliente viria de um token autenticado, nunca de um argumento. Os testes montam a
   comparam. O índice HNSW do pgvector aceita até 2000. Trocar o modelo ou as
   dimensões reindexa na partida: com outra dimensão na coluna, a API refaz a tabela de vetores e grava de novo o que
   estava indexado (a base e a memória dos clientes), sob uma trava do Postgres para a API e o worker não fazerem isso
-  juntos.
+  juntos. Se parar no meio, a próxima partida refaz só o que ficou sem vetor.
 
 ## Arquitetura na AWS
 
@@ -566,7 +566,7 @@ a role que o GitHub Actions assume para publicar (ver [Publicar pelo GitHub Acti
 
 ## Qualidade
 
-- **Testes:** `uv run pytest -q` roda 166 testes com um modelo falso, sem chave e sem custo. O do `BancoPostgres` e
+- **Testes:** `uv run pytest -q` roda 167 testes com um modelo falso, sem chave e sem custo. O do `BancoPostgres` e
   os da reindexação na troca de embeddings só rodam com `DATABASE_URL`. Os testes cobrem:
   - o grafo: ondas em paralelo e com dependência, aprovação que segura a onda seguinte, redação que falha ou
     inventa um valor, ação recusada, ação corrigida, ação repetida e a fila de modelos;

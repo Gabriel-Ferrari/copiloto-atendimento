@@ -1,7 +1,6 @@
 """Onde ficam a memória curta (checkpointer, por atendimento) e a longa (store, entre atendimentos)."""
 
 import logging
-from collections import defaultdict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -18,6 +17,15 @@ log = logging.getLogger(__name__)
 
 # a API e o worker sobem juntos: só um troca a tabela de vetores e reindexa, o outro espera
 TRAVA_DO_INDICE = 4_127_301
+
+# O que a app indexa por significado (a base e a memória dos clientes) e está sem vetor: a tabela foi refeita, ou a
+# reindexação de antes parou no meio.
+SEM_VETOR = """
+SELECT s.prefix, s.key, CASE s.prefix WHEN 'conhecimento' THEN 'texto' ELSE 'fato' END
+FROM store s
+WHERE (s.prefix = 'conhecimento' OR s.prefix LIKE 'clientes.%.memorias')
+  AND NOT EXISTS (SELECT 1 FROM store_vectors v WHERE v.prefix = s.prefix AND v.key = s.key)
+"""
 
 
 @asynccontextmanager
@@ -37,18 +45,18 @@ async def abrir_persistencia(
         await checkpointer.setup()
         async with await AsyncConnection.connect(database_url, autocommit=True) as conexao:
             await conexao.execute("SELECT pg_advisory_lock(%s)", (TRAVA_DO_INDICE,))
-            pendentes = await soltar_vetores_de_outra_dimensao(conexao, dimensoes)
+            await soltar_vetores_de_outra_dimensao(conexao, dimensoes)
             await store.setup()
-            await reindexar(store, pendentes)
+            await reindexar(store, await (await conexao.execute(SEM_VETOR)).fetchall())
             # a trava sai com a conexão
         yield checkpointer, store
 
 
-async def soltar_vetores_de_outra_dimensao(conexao: AsyncConnection, dimensoes: int) -> list[tuple[str, str, str]]:
+async def soltar_vetores_de_outra_dimensao(conexao: AsyncConnection, dimensoes: int) -> None:
     """Trocar o modelo de embeddings muda a dimensão dos vetores, e a tabela do store não converte a coluna sozinha.
 
     Se a coluna tem outra dimensão, apaga a tabela de vetores e o registro das migrações dela, para o `setup` do store
-    recriá-la. Devolve o que estava indexado (namespace, chave e campo), para indexar de novo; vazio se nada mudou.
+    recriá-la. Os itens ficam na tabela do store, sem vetor, e o `reindexar` os refaz.
     """
     coluna = await (
         await conexao.execute(
@@ -57,24 +65,18 @@ async def soltar_vetores_de_outra_dimensao(conexao: AsyncConnection, dimensoes: 
         )
     ).fetchone()
     if coluna is None or coluna[0].endswith(f"({dimensoes})"):
-        return []
-    indexados = await (await conexao.execute("SELECT DISTINCT prefix, key, field_name FROM store_vectors")).fetchall()
+        return
     async with conexao.transaction():
         await conexao.execute("DROP TABLE store_vectors")
         await conexao.execute("DELETE FROM vector_migrations")
-    log.warning(
-        "Embeddings mudaram de %s para %d dimensões: reindexando %d campos.", coluna[0], dimensoes, len(indexados)
-    )
-    return indexados
+    log.warning("Embeddings mudaram de %s para %d dimensões: a tabela de vetores foi refeita.", coluna[0], dimensoes)
 
 
-async def reindexar(store: BaseStore, indexados: list[tuple[str, str, str]]) -> None:
-    """Grava de novo cada item com os mesmos campos indexados: o store gera os vetores com o modelo atual."""
-    campos: dict[tuple[str, str], list[str]] = defaultdict(list)
-    for prefixo, chave, campo in indexados:
-        campos[(prefixo, chave)].append(campo)
-    for (prefixo, chave), nomes in campos.items():
+async def reindexar(store: BaseStore, sem_vetor: list[tuple[str, str, str]]) -> None:
+    """Grava de novo cada item (namespace, chave e campo): o store gera os vetores com o modelo atual."""
+    if sem_vetor:
+        log.warning("Reindexando %d itens sem vetor.", len(sem_vetor))
+    for prefixo, chave, campo in sem_vetor:
         namespace = tuple(prefixo.split("."))
         if item := await store.aget(namespace, chave):
-            # "$" é o item inteiro, o padrão do store; passado como campo, ele não gera vetor
-            await store.aput(namespace, chave, item.value, index=None if "$" in nomes else nomes)
+            await store.aput(namespace, chave, item.value, index=[campo])

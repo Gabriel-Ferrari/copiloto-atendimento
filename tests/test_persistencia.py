@@ -47,7 +47,7 @@ def banco():
 async def test_outra_dimensao_reindexa_so_o_que_estava_indexado(banco):
     async with abrir_persistencia(banco, Letras(4), 4) as (_, store):
         await store.aput(("conhecimento",), "pix", {"texto": "Pix agendado pode ser cancelado"}, index=["texto"])
-        await store.aput(("clientes", "c-001", "memoria"), "f1", {"fato": "Mora em Curitiba"})  # o item todo ($)
+        await store.aput(("clientes", "c-001", "memorias"), "f1", {"fato": "Mora em Curitiba"}, index=["fato"])
         await store.aput(("atendentes", "a-1", "feedback"), "r-1", {"acao": "aprovar"}, index=False)
 
     async with abrir_persistencia(banco, Letras(8), 8) as (_, store):
@@ -58,7 +58,25 @@ async def test_outra_dimensao_reindexa_so_o_que_estava_indexado(banco):
     with connect(banco) as conexao:
         assert conexao.execute(COLUNA).fetchone()[0] == "vector(8)"
         vetores = conexao.execute("SELECT prefix, field_name FROM store_vectors ORDER BY prefix").fetchall()
-    assert vetores == [("clientes.c-001.memoria", "$"), ("conhecimento", "texto")]
+    assert vetores == [("clientes.c-001.memorias", "fato"), ("conhecimento", "texto")]
+
+
+async def test_reindexacao_que_parou_no_meio_termina_na_proxima_partida(banco):
+    """Na AWS, o modelo novo respondeu erro depois de a tabela ser refeita: a base ficou sem vetores e a busca, vazia."""
+
+    class ForaDoAr(Letras):
+        def embed_documents(self, texts):
+            raise RuntimeError("Error 002")
+
+    async with abrir_persistencia(banco, Letras(4), 4) as (_, store):
+        await store.aput(("conhecimento",), "pix", {"texto": "Pix agendado"}, index=["texto"])
+    with pytest.raises(RuntimeError):
+        async with abrir_persistencia(banco, ForaDoAr(8), 8):
+            pass
+
+    async with abrir_persistencia(banco, Letras(8), 8) as (_, store):
+        [achado] = await store.asearch(("conhecimento",), query="pix")
+        assert achado.key == "pix"
 
 
 async def test_mesma_dimensao_nao_mexe_nos_vetores(banco):
